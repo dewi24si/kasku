@@ -13,7 +13,7 @@ use App\Models\Transaction;
 use App\Models\User;
 use App\ReimburseStatus;
 use App\Services\Reimburse\ReimbursementManager;
-use App\TransactionType;
+use App\SettlementType;
 use Database\Seeders\CategorySeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Livewire;
@@ -54,7 +54,7 @@ class ReimbursePageTest extends TestCase
 
     /**
      * .card-body daisyUI memberi flex-grow ke setiap <p>, jadi label dan nominal di baris buku kas wajib grow-0
-     * supaya subtotal proyek dan nominal transaksi rata kanan di garis yang sama.
+     * supaya sisa proyek dan nominal transaksi rata kanan di garis yang sama.
      */
     public function test_unsubmitted_ledger_rows_keep_amounts_flush_right_without_shadow(): void
     {
@@ -65,10 +65,10 @@ class ReimbursePageTest extends TestCase
         $response = $this->actingAs($user)->get(route('reimburse'))->assertOk();
 
         $response->assertSee('<p class="label-struk min-w-0 grow-0 truncate">', false);
-        $response->assertSee('<p class="rupiah shrink-0 grow-0 text-right text-xs font-semibold">', false);
+        $response->assertSee('<p class="rupiah shrink-0 grow-0 text-right text-xs font-semibold text-error">Sisa -Rp72.000</p>', false);
         $response->assertSee('<p class="min-w-0 grow-0 truncate text-sm font-medium">', false);
         $response->assertSee('<p class="rupiah shrink-0 grow-0 text-right text-sm text-error">', false);
-        $response->assertSee('data-selected-summary class="sticky bottom-16 z-10 flex items-center justify-between gap-3 border-t border-base-300 bg-base-100 py-3 lg:bottom-4 lg:rounded-box lg:border lg:px-4"', false);
+        $response->assertSee('data-selected-summary class="sticky bottom-16 z-10 border-t border-base-300 bg-base-100 py-3 lg:bottom-4 lg:rounded-box lg:border lg:px-4"', false);
 
         $main = str($response->getContent())->after('<main')->before('</main>');
         $this->assertStringNotContainsString('shadow', (string) $main);
@@ -192,22 +192,27 @@ class ReimbursePageTest extends TestCase
             ->assertDontSee('Grab BPBD')->assertSee('Parkir umum');
     }
 
-    public function test_groups_show_subtotal_per_project_and_selected_total(): void
+    public function test_groups_show_debit_credit_and_balance_and_selected_total(): void
     {
         $user = User::factory()->create();
         $bpbd = Project::factory()->for($user)->create(['name' => 'BPBD']);
+        $advance = Transaction::factory()->for($user)->income()->create(['project_id' => $bpbd->id, 'amount' => 100000, 'description' => 'Uang pegangan BPBD']);
         $first = Transaction::factory()->for($user)->reimbursable()->create(['project_id' => $bpbd->id, 'amount' => 45000]);
         Transaction::factory()->for($user)->reimbursable()->create(['project_id' => $bpbd->id, 'amount' => 30000]);
-        $third = Transaction::factory()->for($user)->reimbursable()->create(['amount' => 5000]);
 
         $component = Livewire::actingAs($user)->test(Reimburse::class)
-            ->assertSee('Rp75.000')
-            ->set('selectedTransactionIds', [(string) $first->id, (string) $third->id]);
+            ->assertSee('Uang pegangan BPBD')
+            ->assertSee('Uang masuk')
+            ->assertSee('+Rp100.000')
+            ->assertSee('Debet Rp75.000')
+            ->assertSee('Kredit Rp100.000')
+            ->assertSee('Sisa Rp25.000')
+            ->set('selectedTransactionIds', [(string) $first->id, (string) $advance->id]);
 
-        $this->assertSame(['total' => 50000, 'count' => 2], $component->instance()->selectedSummary);
+        $this->assertSame(['count' => 2, 'debit' => 45000, 'credit' => 100000, 'mixed' => false], $component->instance()->selectedSummary);
 
         $component->call('toggleSelectAll');
-        $this->assertSame(['total' => 80000, 'count' => 3], $component->instance()->selectedSummary);
+        $this->assertSame(['count' => 3, 'debit' => 75000, 'credit' => 100000, 'mixed' => false], $component->instance()->selectedSummary);
     }
 
     public function test_create_report_submits_selected_transactions(): void
@@ -252,27 +257,28 @@ class ReimbursePageTest extends TestCase
         $user = User::factory()->create();
         $project = Project::factory()->for($user)->create(['name' => 'BPBD']);
         $first = Transaction::factory()->for($user)->reimbursable()->create(['project_id' => $project->id, 'amount' => 45000, 'description' => 'Grab BPBD']);
-        $second = Transaction::factory()->for($user)->reimbursable()->create(['amount' => 5000, 'description' => 'Parkir umum']);
-        $reimbursement = app(ReimbursementManager::class)->submit($user, [$first->id, $second->id]);
+        $advance = Transaction::factory()->for($user)->income()->create(['project_id' => $project->id, 'amount' => 5000, 'description' => 'Uang pegangan']);
+        $reimbursement = app(ReimbursementManager::class)->submit($user, [$first->id, $advance->id]);
 
         Livewire::actingAs($user)->test(Reimburse::class)
             ->call('cancelReimbursement', $reimbursement->id)
             ->assertDispatched('toast', type: 'success')
             ->assertSee('Dibatalkan')
-            ->assertSee('Rp50.000')
-            ->assertDontSee('Tandai sudah diganti')
+            ->assertSee('-Rp40.000')
+            ->assertDontSee('Selesaikan')
             ->assertDontSee('Batalkan pengajuan');
 
         $reimbursement->refresh();
         $this->assertModelExists($reimbursement);
         $this->assertTrue($reimbursement->isCancelled());
         $this->assertSame(ReimburseStatus::Dibatalkan, $reimbursement->status());
-        $this->assertSame(50000, $reimbursement->cancelled_snapshot['total']);
-        $this->assertSame(2, $reimbursement->cancelled_snapshot['count']);
+        $this->assertSame(45000, $reimbursement->cancelled_snapshot['total']);
+        $this->assertSame(5000, $reimbursement->cancelled_snapshot['credit']);
         $this->assertSame('BPBD', collect($reimbursement->cancelled_snapshot['transactions'])->firstWhere('id', $first->id)['project_name']);
-        $this->assertSame(['count' => 2, 'total' => 50000, 'projects' => ['BPBD', 'Tanpa proyek']], $reimbursement->historySummary());
+        $this->assertSame(['count' => 2, 'debit' => 45000, 'credit' => 5000, 'carried_in' => 0, 'balance' => -40000, 'projects' => ['BPBD']], $reimbursement->historySummary());
         $this->assertSame(ReimburseStatus::BelumDiajukan, $first->fresh()->reimburseStatus());
-        $this->assertSame(ReimburseStatus::BelumDiajukan, $second->fresh()->reimburseStatus());
+        $this->assertNull($advance->fresh()->reimbursement_id);
+        $this->assertNull($advance->fresh()->reimbursement_role);
     }
 
     public function test_code_is_not_reused_after_cancellation(): void
@@ -297,20 +303,21 @@ class ReimbursePageTest extends TestCase
         $reimbursement = Reimbursement::factory()->for($user)->cancelled()->create();
 
         Livewire::actingAs($user)->test(Reimburse::class)
-            ->call('markReimbursed', $reimbursement->id)
+            ->call('openSettlement', $reimbursement->id)
             ->assertDispatched('toast', type: 'error')
+            ->assertSet('settlingReimbursementId', null)
             ->call('cancelReimbursement', $reimbursement->id)
             ->assertDispatched('toast', type: 'error');
 
         $reimbursement->refresh();
-        $this->assertNull($reimbursement->reimbursed_at);
-        $this->assertSame(0, $reimbursement->incomeTransactions()->count());
+        $this->assertNull($reimbursement->settled_at);
+        $this->assertSame(0, $reimbursement->settlementTransactions()->count());
     }
 
-    public function test_cannot_cancel_reimbursed_report(): void
+    public function test_cannot_cancel_settled_report(): void
     {
         $user = User::factory()->create();
-        $reimbursement = Reimbursement::factory()->for($user)->reimbursed()->create();
+        $reimbursement = Reimbursement::factory()->for($user)->settled()->create();
 
         Livewire::actingAs($user)->test(Reimburse::class)
             ->call('cancelReimbursement', $reimbursement->id)
@@ -319,43 +326,7 @@ class ReimbursePageTest extends TestCase
         $this->assertFalse($reimbursement->fresh()->isCancelled());
     }
 
-    public function test_mark_reimbursed_creates_income_and_unmark_removes_it(): void
-    {
-        $this->travelTo('2026-11-25 10:00:00');
-        $user = User::factory()->create();
-        $project = Project::factory()->for($user)->create(['name' => 'BPBD']);
-        $reimbursement = Reimbursement::factory()->for($user)->create(['code' => 'RB-202611-003']);
-        Transaction::factory()->for($user)->reimbursable()->create(['reimbursement_id' => $reimbursement->id, 'project_id' => $project->id, 'amount' => 45000]);
-        Transaction::factory()->for($user)->reimbursable()->create(['reimbursement_id' => $reimbursement->id, 'project_id' => $project->id, 'amount' => 30000]);
-
-        Livewire::actingAs($user)->test(Reimburse::class)
-            ->call('markReimbursed', $reimbursement->id)
-            ->assertDispatched('toast', type: 'success')
-            ->assertSee('Sudah diganti');
-
-        $reimbursement->refresh();
-        $income = $reimbursement->incomeTransactions()->sole();
-        $this->assertNotNull($reimbursement->reimbursed_at);
-        $this->assertSame(TransactionType::Pemasukan, $income->type);
-        $this->assertSame(75000, $income->amount);
-        $this->assertSame('Penggantian reimburse RB-202611-003 (BPBD)', $income->description);
-        $this->assertSame('Lainnya', $income->category->name);
-        $this->assertNull($income->category->user_id);
-        $this->assertSame($project->id, $income->project_id);
-        $this->assertSame('2026-11-25', $income->transaction_date->toDateString());
-        $this->assertSame(2, $reimbursement->transactions()->count());
-
-        Livewire::actingAs($user)->test(Reimburse::class)
-            ->call('unmarkReimbursed', $reimbursement->id)
-            ->assertDispatched('toast', type: 'success');
-
-        $reimbursement->refresh();
-        $this->assertNull($reimbursement->reimbursed_at);
-        $this->assertSame(0, $reimbursement->incomeTransactions()->count());
-        $this->assertSoftDeleted($income);
-    }
-
-    public function test_mark_reimbursed_with_multiple_projects_creates_income_per_project(): void
+    public function test_settling_legacy_multi_project_report_creates_shortfall_income_per_project(): void
     {
         $user = User::factory()->create();
         $bpbd = Project::factory()->for($user)->create(['name' => 'BPBD']);
@@ -365,38 +336,41 @@ class ReimbursePageTest extends TestCase
             Transaction::factory()->for($user)->reimbursable()->create(['reimbursement_id' => $reimbursement->id, 'project_id' => $projectId, 'amount' => $amount]);
         }
 
-        Livewire::actingAs($user)->test(Reimburse::class)->call('markReimbursed', $reimbursement->id);
+        Livewire::actingAs($user)->test(Reimburse::class)
+            ->call('openSettlement', $reimbursement->id)
+            ->assertSet('settlementChoice', 'reimbursed')
+            ->assertSee('Kantor mengganti kekurangan')
+            ->call('settle')
+            ->assertDispatched('toast', type: 'success');
 
-        $incomes = $reimbursement->incomeTransactions()->get()->keyBy('description');
+        $incomes = $reimbursement->settlementTransactions()->get()->keyBy('description');
         $this->assertCount(3, $incomes);
-        $this->assertSame(75000, $incomes['Penggantian reimburse RB-202611-004 (BPBD)']->amount);
-        $this->assertSame($bpbd->id, $incomes['Penggantian reimburse RB-202611-004 (BPBD)']->project_id);
-        $this->assertSame(12500, $incomes['Penggantian reimburse RB-202611-004 (Dinas PU)']->amount);
-        $this->assertSame($dinas->id, $incomes['Penggantian reimburse RB-202611-004 (Dinas PU)']->project_id);
-        $this->assertSame(5000, $incomes['Penggantian reimburse RB-202611-004 (Tanpa proyek)']->amount);
-        $this->assertNull($incomes['Penggantian reimburse RB-202611-004 (Tanpa proyek)']->project_id);
-        $this->assertSame(92500, (int) $incomes->sum('amount'));
+        $this->assertSame(75000, $incomes['Penggantian kekurangan ECF RB-202611-004 (BPBD)']->amount);
+        $this->assertSame($bpbd->id, $incomes['Penggantian kekurangan ECF RB-202611-004 (BPBD)']->project_id);
+        $this->assertSame(12500, $incomes['Penggantian kekurangan ECF RB-202611-004 (Dinas PU)']->amount);
+        $this->assertSame(5000, $incomes['Penggantian kekurangan ECF RB-202611-004 (Tanpa proyek)']->amount);
+        $this->assertNull($incomes['Penggantian kekurangan ECF RB-202611-004 (Tanpa proyek)']->project_id);
 
-        Livewire::actingAs($user)->test(Reimburse::class)->call('unmarkReimbursed', $reimbursement->id);
+        Livewire::actingAs($user)->test(Reimburse::class)->call('unsettle', $reimbursement->id);
 
-        $this->assertSame(0, $reimbursement->incomeTransactions()->count());
+        $this->assertSame(0, $reimbursement->settlementTransactions()->count());
         foreach ($incomes as $income) {
             $this->assertSoftDeleted($income);
         }
     }
 
-    public function test_reimbursement_income_cannot_be_changed_or_deleted_from_form(): void
+    public function test_settlement_transaction_cannot_be_changed_or_deleted_from_form(): void
     {
         $user = User::factory()->create();
         $reimbursement = Reimbursement::factory()->for($user)->create();
         Transaction::factory()->for($user)->reimbursable()->create(['reimbursement_id' => $reimbursement->id, 'amount' => 20000]);
 
-        Livewire::actingAs($user)->test(Reimburse::class)->call('markReimbursed', $reimbursement->id);
-        $income = $reimbursement->incomeTransactions()->sole();
+        app(ReimbursementManager::class)->settle($reimbursement, SettlementType::Reimbursed);
+        $income = $reimbursement->settlementTransactions()->sole();
 
         Livewire::actingAs($user)->test(TransactionForm::class)
             ->call('open', $income->id)
-            ->assertSee('penggantian reimburse')
+            ->assertSee('penyelesaian laporan reimburse')
             ->set('amount', 99000)
             ->call('save')
             ->assertHasErrors(['amount'])
@@ -413,14 +387,20 @@ class ReimbursePageTest extends TestCase
         $otherReimbursement = Reimbursement::factory()->create();
 
         Livewire::actingAs($user)->test(Reimburse::class)
-            ->call('markReimbursed', $otherReimbursement->id)
+            ->call('openSettlement', $otherReimbursement->id)
             ->assertNotFound();
 
         Livewire::actingAs($user)->test(Reimburse::class)
             ->call('cancelReimbursement', $otherReimbursement->id)
             ->assertNotFound();
 
-        $this->assertNull($otherReimbursement->fresh()->reimbursed_at);
+        Livewire::actingAs($user)->test(Reimburse::class)
+            ->set('settlingReimbursementId', $otherReimbursement->id)
+            ->set('settlementChoice', 'reimbursed')
+            ->call('settle')
+            ->assertNotFound();
+
+        $this->assertNull($otherReimbursement->fresh()->settled_at);
     }
 
     public function test_dashboard_shows_unsubmitted_reimburse_card(): void

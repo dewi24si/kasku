@@ -279,7 +279,7 @@ class ReimburseMarkingTest extends TestCase
         ]);
 
         $chat = Livewire::actingAs($user)->test(Chat::class);
-        $chat->set('message', 'ubah jadi 99rb')->call('sendMessage')->assertSee('sudah diganti kantor');
+        $chat->set('message', 'ubah jadi 99rb')->call('sendMessage')->assertSee('sudah diselesaikan lewat laporan reimburse');
         $chat->set('message', 'hapus aja')->call('sendMessage');
 
         $this->assertDatabaseMissing('ai_function_logs', ['status' => AiFunctionStatus::PendingConfirmation->value]);
@@ -313,7 +313,7 @@ class ReimburseMarkingTest extends TestCase
         $user = User::factory()->create();
         $category = Category::factory()->for($user)->create(['type' => TransactionType::Pengeluaran]);
         $project = Project::factory()->for($user)->create();
-        $reimbursement = Reimbursement::factory()->for($user)->create(['reimbursed_at' => $reimbursed ? now() : null]);
+        $reimbursement = $reimbursed ? Reimbursement::factory()->for($user)->settled()->create() : Reimbursement::factory()->for($user)->create();
         $transaction = Transaction::factory()->for($user)->for($category)->reimbursable()->create([
             'amount' => 45000,
             'project_id' => $project->id,

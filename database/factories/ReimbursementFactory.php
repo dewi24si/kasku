@@ -4,6 +4,7 @@ namespace Database\Factories;
 
 use App\Models\Reimbursement;
 use App\Models\User;
+use App\SettlementType;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Support\Carbon;
 
@@ -23,7 +24,11 @@ class ReimbursementFactory extends Factory
             'user_id' => User::factory(),
             'code' => 'RB-'.Carbon::now()->format('Ym').'-'.$this->faker->unique()->numerify('###'),
             'submitted_at' => Carbon::now(),
-            'reimbursed_at' => null,
+            'project_id' => null,
+            'carried_in_amount' => 0,
+            'carried_from_reimbursement_id' => null,
+            'settled_at' => null,
+            'settlement_type' => null,
             'cancelled_at' => null,
             'cancelled_snapshot' => null,
             'note' => null,
@@ -38,8 +43,11 @@ class ReimbursementFactory extends Factory
         ]);
     }
 
-    public function reimbursed(): static
+    /**
+     * Pengajuan yang sudah diselesaikan (default: kekurangannya diganti kantor).
+     */
+    public function settled(SettlementType $type = SettlementType::Reimbursed): static
     {
-        return $this->state(fn (array $attributes): array => ['reimbursed_at' => Carbon::now()]);
+        return $this->state(fn (array $attributes): array => ['settled_at' => Carbon::now(), 'settlement_type' => $type]);
     }
 }

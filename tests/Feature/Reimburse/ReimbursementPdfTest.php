@@ -44,32 +44,34 @@ class ReimbursementPdfTest extends TestCase
 
         $response->assertOk();
         $response->assertHeader('content-type', 'application/pdf');
-        $this->assertStringContainsString('Kasku-Reimburse-RB-202611-001-2026-11.pdf', $response->headers->get('content-disposition'));
+        $this->assertStringContainsString('EXPENSE_MULTI_PROYEK_RB-202611-001.pdf', $response->headers->get('content-disposition'));
         $this->assertStringStartsWith('%PDF', $response->getContent());
     }
 
-    public function test_pdf_groups_per_project_with_subtotals_and_terbilang(): void
+    public function test_legacy_multi_project_pdf_has_one_expense_section_per_project(): void
     {
         [$user, $reimbursement] = $this->reimbursementWithTwoProjects();
         $html = $this->renderedHtml($user, $reimbursement);
 
-        $this->assertStringContainsString('LAPORAN REIMBURSE', $html);
-        $this->assertStringContainsString('RB-202611-001', $html);
+        $this->assertStringContainsString('EXPENSE BPBD', $html);
+        $this->assertStringContainsString('EXPENSE DINAS PU', $html);
+        $this->assertLessThan(strpos($html, 'EXPENSE DINAS PU'), strpos($html, 'EXPENSE BPBD'));
+        $this->assertSame(2, substr_count($html, 'ECF No. : <span class="mono">RB-202611-001</span>'));
+        $this->assertStringContainsString('Periode : November 2026', $html);
+        $this->assertStringContainsString('<th>URAIAN</th>', $html);
+        $this->assertStringContainsString('>75.000<', $html);
+        $this->assertStringContainsString('>-75.000<', $html);
+        $this->assertStringContainsString('>-12.500<', $html);
+        $this->assertStringContainsString('Kurang:</span>', $html);
+        $this->assertStringContainsString('tujuh puluh lima ribu rupiah', $html);
+        $this->assertStringContainsString('dua belas ribu lima ratus rupiah', $html);
         $this->assertStringContainsString('Pengguna Contoh', $html);
         $this->assertStringContainsString('Staf IT', $html);
         $this->assertStringContainsString('PT Maju Bersama', $html);
-        $this->assertStringContainsString('<th>PROYEK</th>', $html);
-        $this->assertStringContainsString('Subtotal BPBD', $html);
-        $this->assertStringContainsString('Rp75.000', $html);
-        $this->assertStringContainsString('Subtotal Dinas PU', $html);
-        $this->assertStringContainsString('Rp12.500', $html);
-        $this->assertStringContainsString('Rp87.500', $html);
-        $this->assertStringContainsString('Delapan puluh tujuh ribu lima ratus rupiah', $html);
-        $this->assertStringContainsString('Diajukan oleh', $html);
+        $this->assertSame(1, substr_count($html, 'Diajukan oleh'));
         $this->assertStringContainsString('Disetujui oleh', $html);
         $this->assertStringContainsString('Bapak Pembimbing', $html);
         $this->assertStringNotContainsString($user->email, $html);
-        $this->assertLessThan(strpos($html, 'Subtotal Dinas PU'), strpos($html, 'Subtotal BPBD'));
     }
 
     public function test_cancelled_reimbursement_pdf_is_downloadable_with_cancelled_mark(): void
@@ -79,14 +81,14 @@ class ReimbursementPdfTest extends TestCase
 
         $response = $this->actingAs($user)->get(route('reimburse.pdf', $reimbursement));
         $response->assertOk();
-        $this->assertStringContainsString('Kasku-Reimburse-RB-202611-001-2026-11-DIBATALKAN.pdf', $response->headers->get('content-disposition'));
+        $this->assertStringContainsString('EXPENSE_MULTI_PROYEK_RB-202611-001_DIBATALKAN.pdf', $response->headers->get('content-disposition'));
 
         $html = $this->renderedHtml($user, $reimbursement);
         $this->assertStringContainsString('<div class="cancelled-stamp">DIBATALKAN</div>', $html);
+        $this->assertStringContainsString('EXPENSE BPBD (DIBATALKAN)', $html);
         $this->assertStringContainsString('Pengajuan ini DIBATALKAN pada 20 November 2026', $html);
-        $this->assertStringContainsString('Subtotal BPBD', $html);
-        $this->assertStringContainsString('Rp87.500', $html);
-        $this->assertStringContainsString('Delapan puluh tujuh ribu lima ratus rupiah', $html);
+        $this->assertStringContainsString('>75.000<', $html);
+        $this->assertStringContainsString('>12.500<', $html);
 
         $this->actingAs(User::factory()->create())->get(route('reimburse.pdf', $reimbursement))->assertForbidden();
     }
@@ -98,20 +100,26 @@ class ReimbursementPdfTest extends TestCase
         $this->assertStringNotContainsString('cancelled-stamp">DIBATALKAN', $this->renderedHtml($user, $reimbursement));
     }
 
-    public function test_single_project_shows_project_in_header_without_project_column(): void
+    public function test_single_project_pdf_shows_expense_table_with_balance_terbilang(): void
     {
+        $this->travelTo('2026-11-20 09:00:00');
         $user = User::factory()->create(['supervisor_name' => null]);
-        $project = Project::factory()->for($user)->create(['name' => 'BPBD', 'client' => 'BPBD Riau', 'code' => 'PRJ-07']);
-        $reimbursement = Reimbursement::factory()->for($user)->create();
-        Transaction::factory()->for($user)->reimbursable()->create(['reimbursement_id' => $reimbursement->id, 'project_id' => $project->id, 'amount' => 45000]);
+        $project = Project::factory()->for($user)->create(['name' => 'Command Center Lanud']);
+        Transaction::factory()->for($user)->income()->create(['project_id' => $project->id, 'amount' => 1_140_000, 'transaction_date' => '2026-11-02', 'description' => 'Uang pegangan']);
+        Transaction::factory()->for($user)->reimbursable()->create(['project_id' => $project->id, 'amount' => 44_908, 'transaction_date' => '2026-11-05', 'description' => 'Bensin']);
+        $reimbursement = app(ReimbursementManager::class)->submit($user, $user->transactions()->pluck('id')->all());
 
         $html = $this->renderedHtml($user, $reimbursement);
 
-        $this->assertStringContainsString('BPBD Riau · PRJ-07', $html);
-        $this->assertStringNotContainsString('<th>PROYEK</th>', $html);
-        $this->assertStringNotContainsString('Subtotal', $html);
+        $this->assertStringContainsString('EXPENSE COMMAND CENTER LANUD', $html);
+        $this->assertStringContainsString('Date : <span class="mono">20-11-26</span>', $html);
+        $this->assertStringContainsString('Uang pegangan', $html);
+        $this->assertStringContainsString('Bensin ( no struk )', $html);
+        $this->assertStringContainsString('>05-11-26<', $html);
+        $this->assertStringContainsString('>1.095.092<', $html);
+        $this->assertStringContainsString('Sisa:</span>', $html);
+        $this->assertStringContainsString('satu juta sembilan puluh lima ribu sembilan puluh dua rupiah', $html);
         $this->assertStringContainsString('signature-blank', $html);
-        $this->assertStringContainsString('Empat puluh lima ribu rupiah', $html);
     }
 
     public function test_receipt_photo_is_attached_from_private_disk_with_items(): void
@@ -170,6 +178,7 @@ class ReimbursementPdfTest extends TestCase
                 'reimbursement_id' => $reimbursement->id,
                 'project_id' => $project->id,
                 'amount' => $amount,
+                'transaction_date' => '2026-11-10',
             ]);
         }
 

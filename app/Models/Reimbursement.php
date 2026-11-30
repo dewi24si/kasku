@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\ReimburseStatus;
+use App\SettlementType;
 use App\TransactionType;
 use Database\Factories\ReimbursementFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -13,7 +14,14 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 
-#[Fillable(['user_id', 'code', 'submitted_at', 'reimbursed_at', 'cancelled_at', 'cancelled_snapshot', 'note'])]
+/**
+ * Satu pengajuan (laporan EXPENSE / ECF) ke kantor dengan sistem uang pegangan:
+ * KREDIT = uang masuk (pemasukan proyek + sisa periode sebelumnya), DEBET = pengeluaran, SISA = KREDIT - DEBET.
+ */
+#[Fillable([
+    'user_id', 'project_id', 'code', 'submitted_at', 'carried_in_amount', 'carried_from_reimbursement_id',
+    'settled_at', 'settlement_type', 'cancelled_at', 'cancelled_snapshot', 'note',
+])]
 class Reimbursement extends Model
 {
     /** @use HasFactory<ReimbursementFactory> */
@@ -26,9 +34,11 @@ class Reimbursement extends Model
     {
         return [
             'submitted_at' => 'datetime',
-            'reimbursed_at' => 'datetime',
+            'settled_at' => 'datetime',
             'cancelled_at' => 'datetime',
             'cancelled_snapshot' => 'array',
+            'carried_in_amount' => 'integer',
+            'settlement_type' => SettlementType::class,
         ];
     }
 
@@ -38,24 +48,56 @@ class Reimbursement extends Model
     }
 
     /**
-     * Pengeluaran yang tercakup di pengajuan ini (kosong setelah pengajuan dibatalkan).
+     * Proyek laporan ini. Null untuk "Tanpa proyek" atau pengajuan lama yang berisi beberapa proyek.
      */
-    public function transactions(): HasMany
+    public function project(): BelongsTo
     {
-        return $this->hasMany(Transaction::class)->where('type', TransactionType::Pengeluaran);
+        return $this->belongsTo(Project::class);
     }
 
     /**
-     * Transaksi pemasukan "Penggantian reimburse", satu per proyek, dibuat saat pengajuan ditandai sudah diganti.
+     * Pengajuan sebelumnya yang sisanya dibawa ke laporan ini sebagai baris KREDIT pembuka.
      */
-    public function incomeTransactions(): HasMany
+    public function carriedFrom(): BelongsTo
     {
-        return $this->hasMany(Transaction::class)->where('type', TransactionType::Pemasukan);
+        return $this->belongsTo(self::class, 'carried_from_reimbursement_id');
     }
 
-    public function isReimbursed(): bool
+    /**
+     * Semua baris laporan: pengeluaran (DEBET) dan pemasukan proyek (KREDIT). Kosong setelah dibatalkan.
+     */
+    public function items(): HasMany
     {
-        return $this->reimbursed_at !== null;
+        return $this->hasMany(Transaction::class)->where('reimbursement_role', Transaction::ROLE_ITEM);
+    }
+
+    /**
+     * Baris DEBET (pengeluaran) di laporan ini.
+     */
+    public function transactions(): HasMany
+    {
+        return $this->items()->where('type', TransactionType::Pengeluaran);
+    }
+
+    /**
+     * Baris KREDIT (pemasukan proyek) di laporan ini.
+     */
+    public function creditItems(): HasMany
+    {
+        return $this->items()->where('type', TransactionType::Pemasukan);
+    }
+
+    /**
+     * Transaksi penyelesaian otomatis: penggantian kekurangan dari kantor atau pengembalian sisa ke kantor.
+     */
+    public function settlementTransactions(): HasMany
+    {
+        return $this->hasMany(Transaction::class)->where('reimbursement_role', Transaction::ROLE_SETTLEMENT);
+    }
+
+    public function isSettled(): bool
+    {
+        return $this->settled_at !== null;
     }
 
     public function isCancelled(): bool
@@ -67,23 +109,81 @@ class Reimbursement extends Model
     {
         return match (true) {
             $this->isCancelled() => ReimburseStatus::Dibatalkan,
-            $this->isReimbursed() => ReimburseStatus::SudahDiganti,
+            $this->isSettled() => ReimburseStatus::Selesai,
             default => ReimburseStatus::Diajukan,
         };
     }
 
     /**
-     * Pengeluaran pengajuan ini untuk laporan. Pengajuan yang dibatalkan dibangun ulang dari snapshot
-     * (model tidak disimpan), jadi laporannya tetap sama seperti saat diajukan walaupun transaksinya sudah dilepas.
+     * Keterangan penyelesaian, misalnya "Diganti kantor". Null kalau belum selesai.
+     */
+    public function settlementLabel(): ?string
+    {
+        return $this->isSettled() ? $this->settlement_type?->label() : null;
+    }
+
+    /**
+     * Apakah sisa pengajuan ini sudah dipakai sebagai baris pembuka laporan lain yang masih aktif.
+     */
+    public function carriedForwardIsUsed(): bool
+    {
+        return self::query()
+            ->where('carried_from_reimbursement_id', $this->id)
+            ->whereNull('cancelled_at')
+            ->exists();
+    }
+
+    /**
+     * Pengajuan terakhir yang sudah diselesaikan untuk proyek ini, kalau penyelesaiannya "dibawa ke periode
+     * berikutnya" dan sisanya belum dipakai laporan lain yang aktif.
+     */
+    public static function pendingCarryFor(User $user, ?int $projectId): ?self
+    {
+        $latest = self::query()
+            ->where('user_id', $user->id)
+            ->where('project_id', $projectId)
+            ->whereNull('cancelled_at')
+            ->whereNotNull('settled_at')
+            ->latest('settled_at')
+            ->latest('id')
+            ->first();
+
+        if ($latest === null || $latest->settlement_type !== SettlementType::CarriedForward || $latest->carriedForwardIsUsed()) {
+            return null;
+        }
+
+        return $latest->balance() > 0 ? $latest : null;
+    }
+
+    /**
+     * SISA = sisa periode sebelumnya + total KREDIT - total DEBET.
+     */
+    public function balance(): int
+    {
+        $rows = $this->reportTransactions();
+
+        return $this->carried_in_amount
+            + (int) $rows->where('type', TransactionType::Pemasukan)->sum('amount')
+            - (int) $rows->where('type', TransactionType::Pengeluaran)->sum('amount');
+    }
+
+    /**
+     * Baris laporan pengajuan ini, urut tanggal lalu waktu dibuat. Pengajuan yang dibatalkan dibangun ulang dari
+     * snapshot (model tidak disimpan), jadi laporannya tetap sama seperti saat diajukan walaupun transaksinya sudah dilepas.
      *
      * @return Collection<int, Transaction>
      */
     public function reportTransactions(): Collection
     {
         if (! $this->isCancelled()) {
-            return $this->transactions()
+            if ($this->relationLoaded('items')) {
+                return $this->items->sortBy([['transaction_date', 'asc'], ['created_at', 'asc'], ['id', 'asc']])->values();
+            }
+
+            return $this->items()
                 ->with(['category', 'project', 'reimbursement', 'items' => fn ($query) => $query->orderBy('id')])
                 ->orderBy('transaction_date')
+                ->orderBy('created_at')
                 ->orderBy('id')
                 ->get();
         }
@@ -93,17 +193,20 @@ class Reimbursement extends Model
         $items = TransactionItem::query()->whereIn('transaction_id', $rows->pluck('id'))->orderBy('id')->get()->groupBy('transaction_id');
 
         return $rows->map(function (array $row) use ($projects, $items): Transaction {
+            $type = TransactionType::tryFrom($row['type'] ?? '') ?? TransactionType::Pengeluaran;
+
             $transaction = (new Transaction)->forceFill([
                 'id' => $row['id'],
                 'user_id' => $this->user_id,
-                'type' => TransactionType::Pengeluaran,
+                'type' => $type,
                 'amount' => $row['amount'],
                 'description' => $row['description'],
                 'transaction_date' => $row['transaction_date'],
                 'receipt_path' => $row['receipt_path'] ?? null,
                 'project_id' => $row['project_id'],
-                'is_reimbursable' => true,
+                'is_reimbursable' => $type === TransactionType::Pengeluaran,
                 'reimbursement_id' => $this->id,
+                'reimbursement_role' => Transaction::ROLE_ITEM,
             ]);
 
             $project = $row['project_id'] === null ? null
@@ -118,24 +221,25 @@ class Reimbursement extends Model
     }
 
     /**
-     * Jumlah transaksi dan total untuk riwayat pengajuan, dari snapshot kalau sudah dibatalkan.
+     * Ringkasan untuk riwayat pengajuan, dari snapshot kalau sudah dibatalkan.
      *
-     * @return array{count: int, total: int, projects: list<string>}
+     * @return array{count: int, debit: int, credit: int, carried_in: int, balance: int, projects: list<string>}
      */
     public function historySummary(): array
     {
-        if ($this->isCancelled()) {
-            $rows = collect($this->cancelled_snapshot['transactions'] ?? []);
-            $projects = $rows->map(fn (array $row): string => $row['project_name'] ?? 'Tanpa proyek');
-        } else {
-            $rows = $this->transactions;
-            $projects = $rows->map(fn (Transaction $transaction): string => $transaction->project?->name ?? 'Tanpa proyek');
-        }
+        $rows = $this->reportTransactions();
+        $debit = (int) $rows->where('type', TransactionType::Pengeluaran)->sum('amount');
+        $credit = (int) $rows->where('type', TransactionType::Pemasukan)->sum('amount');
 
         return [
             'count' => $rows->count(),
-            'total' => (int) ($this->isCancelled() ? ($this->cancelled_snapshot['total'] ?? 0) : $rows->sum('amount')),
-            'projects' => $projects->unique()->sort()->values()->all(),
+            'debit' => $debit,
+            'credit' => $credit,
+            'carried_in' => $this->carried_in_amount,
+            'balance' => $this->carried_in_amount + $credit - $debit,
+            'projects' => $rows->toBase()->map(fn (Transaction $transaction): string => $transaction->project?->name ?? 'Tanpa proyek')
+                ->whenEmpty(fn (Collection $names) => $names->push($this->project?->name ?? 'Tanpa proyek'))
+                ->unique()->sort()->values()->all(),
         ];
     }
 

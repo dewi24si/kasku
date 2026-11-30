@@ -7,6 +7,7 @@ use App\Models\Reimbursement;
 use App\Models\Transaction;
 use App\Models\User;
 use App\ReimburseStatus;
+use App\SettlementType;
 use App\TransactionType;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -55,8 +56,8 @@ class ReimburseDataTest extends TestCase
         $transaction->update(['reimbursement_id' => $reimbursement->id]);
         $this->assertSame(ReimburseStatus::Diajukan, $transaction->fresh()->reimburseStatus());
 
-        $reimbursement->update(['reimbursed_at' => now()]);
-        $this->assertSame(ReimburseStatus::SudahDiganti, $transaction->fresh()->reimburseStatus());
+        $reimbursement->update(['settled_at' => now(), 'settlement_type' => SettlementType::Reimbursed]);
+        $this->assertSame(ReimburseStatus::Selesai, $transaction->fresh()->reimburseStatus());
 
         $regularExpense = Transaction::factory()->for($user)->create(['type' => TransactionType::Pengeluaran]);
         $this->assertNull($regularExpense->reimburseStatus());

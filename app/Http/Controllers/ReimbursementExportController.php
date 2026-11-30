@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Project;
 use App\Models\Reimbursement;
+use App\Services\Export\ExpenseWorkbook;
 use App\Services\Export\ReimburseWorkbook;
 use App\Services\Reimburse\ReimbursementReport;
 use Barryvdh\DomPDF\Facade\Pdf;
@@ -31,19 +32,19 @@ class ReimbursementExportController extends Controller
             'generatedAt' => Carbon::now(),
         ])
             ->setPaper('a4')
-            ->download($this->fileName($reimbursement, 'pdf'));
+            ->download($report->fileBaseName().'.pdf');
     }
 
     /**
-     * Excel satu pengajuan: ringkasan per proyek, pengeluaran, dan pemasukan penggantian.
+     * Excel satu pengajuan dalam format EXPENSE kantor (satu sheet per proyek).
      */
     public function excel(Reimbursement $reimbursement): StreamedResponse
     {
         Gate::authorize('view', $reimbursement);
 
-        return ReimburseWorkbook::forReimbursement($reimbursement)
-            ->build()
-            ->download($this->fileName($reimbursement, 'xlsx'));
+        $workbook = new ExpenseWorkbook(ReimbursementReport::for($reimbursement), $reimbursement->user);
+
+        return $workbook->build()->download($workbook->fileName());
     }
 
     /**
@@ -77,11 +78,5 @@ class ReimbursementExportController extends Controller
         return ReimburseWorkbook::forRange($request->user(), $project, $startDate, $endDate)
             ->build()
             ->download('Kasku-Reimburse-'.$label.'-'.$startDate->format('Y-m').'.xlsx');
-    }
-
-    private function fileName(Reimbursement $reimbursement, string $extension): string
-    {
-        return 'Kasku-Reimburse-'.$reimbursement->code.'-'.($reimbursement->submitted_at ?? Carbon::now())->format('Y-m')
-            .($reimbursement->isCancelled() ? '-DIBATALKAN' : '').'.'.$extension;
     }
 }

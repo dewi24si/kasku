@@ -8,7 +8,6 @@ use App\Models\Reimbursement;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Services\Export\SheetWriter;
-use App\Services\Reimburse\ReimbursementManager;
 use App\TransactionSource;
 use App\TransactionType;
 use Database\Seeders\CategorySeeder;
@@ -53,37 +52,13 @@ class ExcelExportTest extends TestCase
             ->assertForbidden();
     }
 
-    public function test_owner_downloads_reimbursement_excel_with_separate_sheets(): void
+    public function test_analysis_amounts_are_numbers_with_rupiah_format_and_totals_use_sum(): void
     {
-        [$user, $reimbursement] = $this->submittedReimbursement();
+        [$user] = $this->submittedReimbursement();
 
-        $response = $this->actingAs($user)->get(route('reimburse.excel', $reimbursement));
-
-        $response->assertOk();
-        $response->assertHeader('content-type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-        $this->assertStringContainsString('Kasku-Reimburse-RB-202611-001-2026-11.xlsx', $response->headers->get('content-disposition'));
-
-        $spreadsheet = $this->spreadsheetFrom($response);
-        $this->assertSame(['Ringkasan', 'Pengeluaran', 'Pemasukan'], $spreadsheet->getSheetNames());
-
-        $expenses = $spreadsheet->getSheetByName('Pengeluaran');
-        $this->assertSame(['No', 'Tanggal', 'Proyek', 'Keperluan', 'Kategori', 'Nominal', 'Struk', 'Status'], $this->rowValues($expenses, 1, 8));
-        $this->assertSame(3, $this->dataRowCount($expenses));
-        $this->assertSame('Diajukan', $expenses->getCell('H2')->getValue());
-        $this->assertSame('Tidak', $expenses->getCell('G2')->getValue());
-
-        $this->assertSame(0, $this->dataRowCount($spreadsheet->getSheetByName('Pemasukan')));
-
-        $summary = $spreadsheet->getSheetByName('Ringkasan');
-        $this->assertSheetContains($summary, 'RB-202611-001');
-        $this->assertSheetContains($summary, 'PT Maju Bersama');
-    }
-
-    public function test_amounts_are_numbers_with_rupiah_format_and_totals_use_sum(): void
-    {
-        [$user, $reimbursement] = $this->submittedReimbursement();
-
-        $expenses = $this->spreadsheetFrom($this->actingAs($user)->get(route('reimburse.excel', $reimbursement)))->getSheetByName('Pengeluaran');
+        $expenses = $this->spreadsheetFrom($this->actingAs($user)->get(route('reimburse.ekspor-excel', [
+            'start_date' => '2026-11-01', 'end_date' => '2026-11-30',
+        ])))->getSheetByName('Pengeluaran');
 
         $amountCell = $expenses->getCell('F2');
         $this->assertSame(DataType::TYPE_NUMERIC, $amountCell->getDataType());
@@ -97,60 +72,9 @@ class ExcelExportTest extends TestCase
         $totalCell = $expenses->getCell('F5');
         $this->assertSame('=SUM(F2:F4)', $totalCell->getValue());
         $this->assertEquals(87500, $totalCell->getCalculatedValue());
+        $this->assertSame('Diajukan', $expenses->getCell('H2')->getValue());
         $this->assertSame('A2', $expenses->getFreezePane());
         $this->assertTrue($expenses->getStyle('A1')->getFont()->getBold());
-    }
-
-    public function test_reimbursed_excel_lists_replacement_income_per_project_and_difference_is_zero(): void
-    {
-        [$user, $reimbursement] = $this->submittedReimbursement();
-        app(ReimbursementManager::class)->markReimbursed($reimbursement);
-
-        $spreadsheet = $this->spreadsheetFrom($this->actingAs($user)->get(route('reimburse.excel', $reimbursement)));
-
-        $incomes = $spreadsheet->getSheetByName('Pemasukan');
-        $this->assertSame(2, $this->dataRowCount($incomes));
-        $this->assertSheetContains($incomes, 'Penggantian reimburse RB-202611-001 (BPBD)');
-        $this->assertSheetContains($incomes, 'Penggantian reimburse RB-202611-001 (Dinas PU)');
-        $this->assertEquals(87500, $incomes->getCell('F4')->getCalculatedValue());
-
-        $expenses = $spreadsheet->getSheetByName('Pengeluaran');
-        $this->assertSheetDoesNotContain($expenses, 'Penggantian reimburse');
-        $this->assertSame('Sudah diganti', $expenses->getCell('H2')->getValue());
-
-        $summary = $spreadsheet->getSheetByName('Ringkasan');
-        $this->assertSheetDoesNotContain($summary, 'Tanpa proyek');
-
-        foreach (['BPBD' => 75000, 'Dinas PU' => 12500, 'Total' => 87500] as $label => $amount) {
-            $row = $this->findRow($summary, $label);
-            $this->assertEquals($amount, $summary->getCell("C{$row}")->getValue(), $label);
-            $this->assertEquals($amount, $summary->getCell("D{$row}")->getValue(), $label);
-            $this->assertEquals(0, $summary->getCell("E{$row}")->getValue(), $label);
-            $this->assertSame('Lunas', $summary->getCell("F{$row}")->getValue(), $label);
-        }
-    }
-
-    public function test_cancelled_reimbursement_excel_is_still_downloadable_and_marked(): void
-    {
-        [$user, $reimbursement] = $this->submittedReimbursement();
-        app(ReimbursementManager::class)->cancel($reimbursement);
-
-        $response = $this->actingAs($user)->get(route('reimburse.excel', $reimbursement));
-        $this->assertStringContainsString('Kasku-Reimburse-RB-202611-001-2026-11-DIBATALKAN.xlsx', $response->headers->get('content-disposition'));
-        $spreadsheet = $this->spreadsheetFrom($response);
-
-        $summary = $spreadsheet->getSheetByName('Ringkasan');
-        $this->assertSame('LAPORAN REIMBURSE - DIBATALKAN', $summary->getCell('A1')->getValue());
-        $this->assertSheetContains($summary, 'DIBATALKAN pada 20/11/2026');
-        $this->assertSame('Dibatalkan', $summary->getCell('F'.$this->findRow($summary, 'Total'))->getValue());
-        $this->assertSheetDoesNotContain($summary, 'perlu diganti kantor');
-
-        $expenses = $spreadsheet->getSheetByName('Pengeluaran');
-        $this->assertSame(3, $this->dataRowCount($expenses));
-        $this->assertSame('Dibatalkan', $expenses->getCell('H2')->getValue());
-        $this->assertEquals(87500, $expenses->getCell('F5')->getCalculatedValue());
-
-        $this->actingAs(User::factory()->create())->get(route('reimburse.excel', $reimbursement))->assertForbidden();
     }
 
     public function test_project_excel_totals_and_difference_per_project(): void
@@ -286,6 +210,8 @@ class ExcelExportTest extends TestCase
     }
 
     /**
+     * Pengajuan lama (sebelum aturan satu proyek) yang berisi dua proyek.
+     *
      * @return array{0: User, 1: Reimbursement}
      */
     private function submittedReimbursement(): array
@@ -294,16 +220,16 @@ class ExcelExportTest extends TestCase
         $bpbd = Project::factory()->for($user)->create(['name' => 'BPBD']);
         $dinas = Project::factory()->for($user)->create(['name' => 'Dinas PU']);
         $transport = Category::query()->whereNull('user_id')->where('name', 'Transport')->first();
+        $reimbursement = Reimbursement::factory()->for($user)->create(['code' => 'RB-202611-001']);
 
         foreach ([[$bpbd, 45_000], [$bpbd, 30_000], [$dinas, 12_500]] as [$project, $amount]) {
             Transaction::factory()->for($user)->for($transport)->reimbursable()->create([
                 'project_id' => $project->id,
                 'amount' => $amount,
                 'transaction_date' => '2026-11-10',
+                'reimbursement_id' => $reimbursement->id,
             ]);
         }
-
-        $reimbursement = app(ReimbursementManager::class)->submit($user, $user->transactions()->pluck('id')->all());
 
         return [$user, $reimbursement];
     }

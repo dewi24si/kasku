@@ -3,14 +3,14 @@
 namespace App;
 
 /**
- * Status reimburse sebuah pengeluaran (Dibatalkan hanya dipakai untuk pengajuan, bukan untuk transaksi). Tidak disimpan di kolom sendiri, tapi dibaca dari data
- * (is_reimbursable, reimbursement_id, submitted_at, reimbursed_at).
+ * Status reimburse. Untuk transaksi: Belum diajukan / Diajukan / Selesai (dibaca dari pengajuannya).
+ * Untuk pengajuan: Diajukan / Selesai / Dibatalkan.
  */
 enum ReimburseStatus: string
 {
     case BelumDiajukan = 'belum_diajukan';
     case Diajukan = 'diajukan';
-    case SudahDiganti = 'sudah_diganti';
+    case Selesai = 'selesai';
     case Dibatalkan = 'dibatalkan';
 
     public function label(): string
@@ -18,7 +18,7 @@ enum ReimburseStatus: string
         return match ($this) {
             self::BelumDiajukan => 'Belum diajukan',
             self::Diajukan => 'Diajukan',
-            self::SudahDiganti => 'Sudah diganti',
+            self::Selesai => 'Selesai',
             self::Dibatalkan => 'Dibatalkan',
         };
     }

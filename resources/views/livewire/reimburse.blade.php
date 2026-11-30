@@ -57,7 +57,12 @@
                     <div>
                         <p id="belum-diajukan-title" class="label-struk">Belum diajukan</p>
                         <p class="rupiah mt-1 text-lg font-semibold">{{ $formatRupiah($unsubmitted['total']) }}</p>
-                        <p class="text-xs text-neutral">{{ $unsubmitted['count'] }} transaksi</p>
+                        <p class="text-xs text-neutral">
+                            {{ $unsubmitted['count'] }} pengeluaran
+                            @if ($unsubmitted['credit_count'] > 0)
+                                &middot; {{ $unsubmitted['credit_count'] }} uang masuk
+                            @endif
+                        </p>
                     </div>
                     <i data-lucide="receipt" class="size-4 text-neutral"></i>
                 </div>
@@ -82,35 +87,69 @@
                 @if ($this->unsubmittedGroups->isEmpty())
                     <div class="flex flex-col items-center gap-2 rounded-field border border-dashed border-base-300 py-10 text-center text-neutral">
                         <i data-lucide="inbox" class="size-8"></i>
-                        <p class="text-sm">Belum ada pengeluaran reimburse{{ $projectFilter !== '' ? ' di filter ini' : '' }}.</p>
-                        <p class="max-w-64 text-xs">Tandai pengeluaran "Untuk reimburse kantor" di form transaksi, atau tulis di chat: "grab ke klien 45rb, reimburse".</p>
+                        <p class="text-sm">Belum ada transaksi reimburse{{ $projectFilter !== '' ? ' di filter ini' : '' }}.</p>
+                        <p class="max-w-64 text-xs">Tandai pengeluaran "Untuk reimburse kantor" atau beri proyek pada uang pegangan dari kantor. Bisa juga lewat chat: "dapat uang pegangan proyek X 2jt".</p>
                     </div>
                 @else
-                    <div class="space-y-4">
+                    <div class="space-y-5">
                         @foreach ($this->unsubmittedGroups as $group)
                             <div wire:key="group-{{ $group['project']?->id ?? 'tanpa' }}">
                                 {{-- grow-0: .card-body daisyUI memberi flex-grow ke semua <p>, sehingga nominal tidak rata kanan. --}}
-                                <div class="mb-1.5 flex w-full items-baseline gap-2 border-b border-base-300 pb-1.5">
-                                    <p class="label-struk min-w-0 grow-0 truncate">{{ $group['project']?->name ?? 'Tanpa proyek' }}</p>
-                                    <x-ledger-leader />
-                                    <p class="rupiah shrink-0 grow-0 text-right text-xs font-semibold">{{ $formatRupiah($group['subtotal']) }}</p>
+                                <div class="mb-1.5 border-b border-base-300 pb-1.5">
+                                    <div class="flex w-full items-baseline gap-2">
+                                        <p class="label-struk min-w-0 grow-0 truncate">{{ $group['project']?->name ?? 'Tanpa proyek' }}</p>
+                                        <x-ledger-leader />
+                                        <p @class([
+                                            'rupiah shrink-0 grow-0 text-right text-xs font-semibold',
+                                            'text-error' => $group['balance'] < 0,
+                                            'text-success' => $group['balance'] > 0,
+                                        ])>Sisa {{ $formatRupiah($group['balance']) }}</p>
+                                    </div>
+                                    <p class="rupiah grow-0 text-right text-xs text-neutral">
+                                        Debet {{ $formatRupiah($group['debit']) }} &middot; Kredit {{ $formatRupiah($group['credit'] + $group['carried']) }}
+                                    </p>
                                 </div>
 
                                 <div class="divide-y divide-base-300">
+                                    @if ($group['carried'] > 0)
+                                        <div class="flex items-center gap-3 py-2.5" title="Baris otomatis dari laporan sebelumnya">
+                                            <span class="flex size-5 shrink-0 items-center justify-center text-success" aria-hidden="true">
+                                                <i data-lucide="repeat" class="size-4"></i>
+                                            </span>
+                                            <div class="min-w-0 flex-1">
+                                                <div class="flex w-full items-baseline gap-2">
+                                                    <p class="min-w-0 grow-0 truncate text-sm font-medium">Sisa uang periode sebelumnya</p>
+                                                    <x-ledger-leader />
+                                                    <p class="rupiah shrink-0 grow-0 text-right text-sm text-success">+{{ $formatRupiah($group['carried']) }}</p>
+                                                </div>
+                                                <p class="truncate text-xs text-neutral">Otomatis jadi baris pertama laporan berikutnya &middot; ECF {{ $group['carried_code'] }}</p>
+                                            </div>
+                                        </div>
+                                    @endif
+
                                     @foreach ($group['transactions'] as $transaction)
+                                        @php $isCredit = $transaction->type === \App\TransactionType::Pemasukan; @endphp
                                         <label wire:key="unsubmitted-{{ $transaction->id }}" class="flex cursor-pointer items-center gap-3 py-2.5 hover:bg-base-200/60">
                                             <input type="checkbox" wire:model.live="selectedTransactionIds" value="{{ $transaction->id }}" class="checkbox checkbox-primary checkbox-sm shrink-0" aria-label="Pilih {{ $transaction->description ?: $transaction->category->name }}">
                                             <div class="min-w-0 flex-1">
                                                 <div class="flex w-full items-baseline gap-2">
                                                     <p class="min-w-0 grow-0 truncate text-sm font-medium">{{ $transaction->description ?: $transaction->category->name }}</p>
-                                                    @if ($transaction->hasReceiptPhoto())
+                                                    @if (! $isCredit && $transaction->hasReceiptPhoto())
                                                         <x-receipt-indicator />
                                                     @endif
                                                     <x-ledger-leader />
-                                                    <p class="rupiah shrink-0 grow-0 text-right text-sm text-error">-{{ $formatRupiah($transaction->amount) }}</p>
+                                                    <p @class(['rupiah shrink-0 grow-0 text-right text-sm', 'text-success' => $isCredit, 'text-error' => ! $isCredit])>{{ $isCredit ? '+' : '-' }}{{ $formatRupiah($transaction->amount) }}</p>
                                                 </div>
                                                 <p class="truncate text-xs text-neutral">
-                                                    {{ $transaction->category->name }} &middot; {{ $transaction->transaction_date->translatedFormat('d M Y') }}
+                                                    @if ($isCredit)
+                                                        <span class="font-semibold text-success">Uang masuk</span> &middot; Kredit
+                                                    @else
+                                                        Debet
+                                                    @endif
+                                                    &middot; {{ $transaction->category->name }} &middot; {{ $transaction->transaction_date->translatedFormat('d M Y') }}
+                                                    @if (! $isCredit && ! $transaction->hasReceiptPhoto())
+                                                        &middot; no struk
+                                                    @endif
                                                 </p>
                                             </div>
                                         </label>
@@ -121,26 +160,38 @@
                     </div>
 
                     {{-- Gaya Buku Kas tanpa bayangan: di HP menempel di atas dock dengan border-t saja, di desktop berupa kotak bergaris. --}}
-                    <div data-selected-summary class="sticky bottom-16 z-10 flex items-center justify-between gap-3 border-t border-base-300 bg-base-100 py-3 lg:bottom-4 lg:rounded-box lg:border lg:px-4">
-                        <div class="min-w-0">
-                            <p class="label-struk">Dipilih &middot; {{ $selected['count'] }}</p>
-                            <p class="rupiah font-semibold">{{ $formatRupiah($selected['total']) }}</p>
+                    <div data-selected-summary class="sticky bottom-16 z-10 border-t border-base-300 bg-base-100 py-3 lg:bottom-4 lg:rounded-box lg:border lg:px-4">
+                        <div class="flex items-center justify-between gap-3">
+                            <div class="min-w-0">
+                                <p class="label-struk">Dipilih &middot; {{ $selected['count'] }}</p>
+                                <p class="rupiah text-sm font-semibold">
+                                    D {{ $formatRupiah($selected['debit']) }}
+                                    <span class="text-neutral">&middot;</span>
+                                    K {{ $formatRupiah($selected['credit']) }}
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                wire:click="createReport"
+                                wire:confirm="Buat laporan reimburse dari {{ $selected['count'] }} transaksi terpilih?"
+                                class="btn btn-primary btn-sm"
+                                @disabled($selected['count'] === 0 || $selected['mixed'])
+                                wire:loading.attr="disabled"
+                                wire:target="createReport"
+                            >
+                                <span wire:loading.remove wire:target="createReport" class="inline-flex items-center gap-1.5">
+                                    <i data-lucide="file-text" class="size-4"></i>
+                                    Buat Laporan
+                                </span>
+                                <span wire:loading wire:target="createReport" class="loading loading-spinner loading-sm"></span>
+                            </button>
                         </div>
-                        <button
-                            type="button"
-                            wire:click="createReport"
-                            wire:confirm="Buat laporan reimburse dari {{ $selected['count'] }} transaksi terpilih?"
-                            class="btn btn-primary btn-sm"
-                            @disabled($selected['count'] === 0)
-                            wire:loading.attr="disabled"
-                            wire:target="createReport"
-                        >
-                            <span wire:loading.remove wire:target="createReport" class="inline-flex items-center gap-1.5">
-                                <i data-lucide="file-text" class="size-4"></i>
-                                Buat Laporan
-                            </span>
-                            <span wire:loading wire:target="createReport" class="loading loading-spinner loading-sm"></span>
-                        </button>
+                        @if ($selected['mixed'])
+                            <p class="mt-2 flex items-center gap-1.5 text-xs text-warning" role="alert">
+                                <i data-lucide="triangle-alert" class="size-3.5 shrink-0"></i>
+                                {{ \App\Services\Reimburse\ReimbursementManager::MIXED_PROJECTS_MESSAGE }}
+                            </p>
+                        @endif
                     </div>
                 @endif
             </div>
@@ -224,7 +275,7 @@
                         <div class="space-y-3">
                             @foreach ($this->reimbursements as $reimbursement)
                                 @php
-                                    $isReimbursed = $reimbursement->isReimbursed();
+                                    $isSettled = $reimbursement->isSettled();
                                     $isCancelled = $reimbursement->isCancelled();
                                     $history = $reimbursement->historySummary();
                                     $projectNames = collect($history['projects']);
@@ -238,8 +289,8 @@
                                         <span @class([
                                             'shrink-0 rounded-selector border px-2 py-0.5 text-xs font-medium',
                                             'border-base-300 bg-base-200 text-neutral' => $isCancelled,
-                                            'border-success/50 text-success' => ! $isCancelled && $isReimbursed,
-                                            'border-warning/50 text-warning' => ! $isCancelled && ! $isReimbursed,
+                                            'border-success/50 text-success' => ! $isCancelled && $isSettled,
+                                            'border-warning/50 text-warning' => ! $isCancelled && ! $isSettled,
                                         ])>{{ $reimbursement->status()->label() }}</span>
                                     </div>
 
@@ -248,16 +299,32 @@
                                         {{ $projectNames->implode(', ') ?: '-' }}
                                     </p>
 
-                                    <div class="mt-1 flex items-baseline gap-2 text-sm">
-                                        <p class="shrink-0 grow-0 text-neutral">{{ $history['count'] }} transaksi</p>
-                                        <x-ledger-leader />
-                                        <p class="rupiah shrink-0 grow-0 text-right font-semibold">{{ $formatRupiah($history['total']) }}</p>
+                                    <div class="mt-1 space-y-0.5 text-sm">
+                                        <div class="flex items-baseline gap-2">
+                                            <p class="shrink-0 grow-0 text-neutral">Debet &middot; {{ $history['count'] }} baris</p>
+                                            <x-ledger-leader />
+                                            <p class="rupiah shrink-0 grow-0 text-right">{{ $formatRupiah($history['debit']) }}</p>
+                                        </div>
+                                        <div class="flex items-baseline gap-2">
+                                            <p class="shrink-0 grow-0 text-neutral">Kredit{{ $history['carried_in'] > 0 ? ' (termasuk sisa sebelumnya)' : '' }}</p>
+                                            <x-ledger-leader />
+                                            <p class="rupiah shrink-0 grow-0 text-right">{{ $formatRupiah($history['credit'] + $history['carried_in']) }}</p>
+                                        </div>
+                                        <div class="flex items-baseline gap-2">
+                                            <p class="shrink-0 grow-0 font-semibold">Sisa</p>
+                                            <x-ledger-leader />
+                                            <p @class([
+                                                'rupiah shrink-0 grow-0 text-right font-semibold',
+                                                'text-error' => ! $isCancelled && $history['balance'] < 0,
+                                                'text-success' => ! $isCancelled && $history['balance'] > 0,
+                                            ])>{{ $formatRupiah($history['balance']) }}</p>
+                                        </div>
                                     </div>
 
                                     @if ($isCancelled)
                                         <p class="mt-1 text-xs">Dibatalkan {{ $reimbursement->cancelled_at->translatedFormat('d M Y') }}. Transaksinya sudah kembali ke daftar belum diajukan.</p>
-                                    @elseif ($isReimbursed)
-                                        <p class="mt-1 text-xs text-success">Diganti {{ $reimbursement->reimbursed_at->translatedFormat('d M Y') }}, tercatat sebagai pemasukan.</p>
+                                    @elseif ($isSettled)
+                                        <p class="mt-1 text-xs text-success">Selesai {{ $reimbursement->settled_at->translatedFormat('d M Y') }} &middot; {{ $reimbursement->settlementLabel() }}</p>
                                     @endif
 
                                     <div class="mt-3 grid grid-cols-2 gap-2 border-t border-dashed border-base-content/30 pt-3">
@@ -272,25 +339,20 @@
 
                                         @if ($isCancelled)
                                             {{-- Pengajuan dibatalkan hanya bisa diunduh untuk arsip, tanpa aksi lain. --}}
-                                        @elseif ($isReimbursed)
+                                        @elseif ($isSettled)
                                             <button
                                                 type="button"
-                                                wire:click="unmarkReimbursed({{ $reimbursement->id }})"
-                                                wire:confirm="Batalkan status sudah diganti untuk {{ $reimbursement->code }}? Semua pemasukan penggantiannya akan dihapus."
+                                                wire:click="unsettle({{ $reimbursement->id }})"
+                                                wire:confirm="Batalkan penyelesaian {{ $reimbursement->code }}? Transaksi penyelesaiannya akan dihapus."
                                                 class="btn btn-ghost btn-xs col-span-2 text-neutral"
                                             >
                                                 <i data-lucide="rotate-ccw" class="size-3.5"></i>
-                                                Batalkan status sudah diganti
+                                                Batalkan penyelesaian
                                             </button>
                                         @else
-                                            <button
-                                                type="button"
-                                                wire:click="markReimbursed({{ $reimbursement->id }})"
-                                                wire:confirm="Tandai {{ $reimbursement->code }} sudah diganti kantor? Pemasukan {{ $formatRupiah($history['total']) }} akan dicatat otomatis per proyek."
-                                                class="btn btn-primary btn-xs"
-                                            >
+                                            <button type="button" wire:click="openSettlement({{ $reimbursement->id }})" class="btn btn-primary btn-xs">
                                                 <i data-lucide="circle-check" class="size-3.5"></i>
-                                                Tandai sudah diganti
+                                                Selesaikan
                                             </button>
                                             <button
                                                 type="button"
@@ -311,6 +373,67 @@
             </section>
         </div>
     </div>
+
+    @if ($settlement = $this->settlement)
+        @php
+            $settling = $settlement['reimbursement'];
+            $settlingBalance = $settlement['balance'];
+            $optionDescriptions = [
+                'reimbursed' => 'Dicatat pemasukan "Penggantian kekurangan ECF '.$settling->code.'" senilai '.$formatRupiah(abs($settlingBalance)).'.',
+                'returned' => 'Dicatat pengeluaran "Pengembalian sisa uang pegangan ECF '.$settling->code.'" senilai '.$formatRupiah($settlingBalance).'.',
+                'carried_forward' => 'Tidak ada transaksi baru. Sisa '.$formatRupiah($settlingBalance).' jadi baris pembuka laporan berikutnya untuk proyek yang sama.',
+                'balanced' => 'Debet dan kredit sudah seimbang, laporan langsung selesai.',
+            ];
+            $optionLabels = [
+                'reimbursed' => 'Kantor mengganti kekurangan',
+                'returned' => 'Dikembalikan ke kantor',
+                'carried_forward' => 'Dibawa ke periode berikutnya',
+                'balanced' => 'Selesai (sisa nol)',
+            ];
+        @endphp
+        <div class="fixed inset-0 z-40 flex items-end justify-center bg-black/40 sm:items-center" wire:click.self="closeSettlement">
+            <div class="max-h-[90vh] w-full max-w-sm overflow-y-auto rounded-t-box border border-base-300 bg-base-100 p-5 sm:rounded-box" role="dialog" aria-labelledby="settlement-title">
+                <div class="mb-4 flex items-start justify-between gap-2">
+                    <div>
+                        <p class="label-struk">Selesaikan laporan</p>
+                        <h2 id="settlement-title" class="mt-1 text-lg font-semibold">{{ $settling->code }}</h2>
+                    </div>
+                    <button type="button" wire:click="closeSettlement" class="btn btn-ghost btn-sm btn-square text-neutral" aria-label="Tutup">
+                        <i data-lucide="x" class="size-4"></i>
+                    </button>
+                </div>
+
+                <div class="mb-4 flex items-baseline gap-2 rounded-field border border-base-300 p-3">
+                    <p class="label-struk shrink-0">{{ $settlingBalance < 0 ? 'Kurang' : 'Sisa' }}</p>
+                    <x-ledger-leader />
+                    <p @class(['rupiah shrink-0 text-lg font-semibold', 'text-error' => $settlingBalance < 0, 'text-success' => $settlingBalance > 0])>{{ $formatRupiah($settlingBalance) }}</p>
+                </div>
+
+                <form wire:submit="settle" class="space-y-3">
+                    <fieldset class="space-y-2">
+                        <legend class="sr-only">Cara penyelesaian</legend>
+                        @foreach ($settlement['options'] as $option)
+                            <label class="flex cursor-pointer items-start gap-3 rounded-field border border-base-300 p-3 has-checked:border-primary">
+                                <input type="radio" wire:model="settlementChoice" value="{{ $option->value }}" class="radio radio-primary radio-sm mt-0.5">
+                                <span>
+                                    <span class="block text-sm font-medium">{{ $optionLabels[$option->value] }}</span>
+                                    <span class="block text-xs text-neutral">{{ $optionDescriptions[$option->value] }}</span>
+                                </span>
+                            </label>
+                        @endforeach
+                    </fieldset>
+
+                    <div class="flex gap-2 border-t border-base-300 pt-4">
+                        <button type="button" wire:click="closeSettlement" class="btn btn-outline flex-1 border-base-300">Batal</button>
+                        <button type="submit" class="btn btn-primary flex-1" wire:loading.attr="disabled" wire:target="settle">
+                            <span wire:loading.remove wire:target="settle">Selesaikan</span>
+                            <span wire:loading wire:target="settle" class="loading loading-spinner loading-sm"></span>
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    @endif
 
     @if ($showProjectForm)
         <div class="fixed inset-0 z-40 flex items-end justify-center bg-black/40 sm:items-center" wire:click.self="closeProjectForm">

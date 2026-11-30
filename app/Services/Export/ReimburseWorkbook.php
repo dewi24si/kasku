@@ -3,7 +3,6 @@
 namespace App\Services\Export;
 
 use App\Models\Project;
-use App\Models\Reimbursement;
 use App\Models\Transaction;
 use App\Models\User;
 use App\TransactionType;
@@ -12,7 +11,8 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 
 /**
- * Excel reimburse/proyek: sheet Ringkasan (per proyek), Pengeluaran, dan Pemasukan dipisah.
+ * Excel analisis reimburse/proyek per rentang tanggal: sheet Ringkasan (per proyek), Pengeluaran, dan Pemasukan dipisah.
+ * Laporan per pengajuan memakai format EXPENSE kantor (ExpenseWorkbook).
  */
 final class ReimburseWorkbook
 {
@@ -26,23 +26,8 @@ final class ReimburseWorkbook
         private Collection $expenses,
         private Collection $incomes,
         private string $periodLabel,
-        private ?Reimbursement $reimbursement,
         private Collection $extraProjects,
     ) {}
-
-    /**
-     * Satu pengajuan: pengeluarannya, dan pemasukan penggantiannya kalau sudah diganti.
-     */
-    public static function forReimbursement(Reimbursement $reimbursement): self
-    {
-        $expenses = $reimbursement->reportTransactions();
-        $incomes = self::withRelations($reimbursement->incomeTransactions()->getQuery())->get();
-
-        $dates = $expenses->pluck('transaction_date');
-        $periodLabel = $dates->isEmpty() ? '-' : self::rangeLabel($dates->min(), $dates->max());
-
-        return new self($reimbursement->user, $expenses, $incomes, $periodLabel, $reimbursement, new Collection);
-    }
 
     /**
      * Rekap satu proyek atau semua proyek pada rentang tanggal. Untuk semua proyek, pengeluaran reimburse tanpa proyek
@@ -68,7 +53,7 @@ final class ReimburseWorkbook
                 ->orWhereNotNull('reimbursement_id'))))
             ->get();
 
-        return new self($user, $expenses, $incomes, self::rangeLabel($startDate, $endDate), null, $project ? new Collection([$project]) : new Collection);
+        return new self($user, $expenses, $incomes, self::rangeLabel($startDate, $endDate), $project ? new Collection([$project]) : new Collection);
     }
 
     public function build(): Workbook
@@ -108,18 +93,11 @@ final class ReimburseWorkbook
 
     private function writeSummary(SheetWriter $sheet): void
     {
-        $sheet->title($this->reimbursement?->isCancelled() ? 'LAPORAN REIMBURSE - DIBATALKAN' : 'LAPORAN REIMBURSE');
+        $sheet->title('LAPORAN REIMBURSE');
         $sheet->keyValue('Nama', $this->user->name);
         $sheet->keyValue('Jabatan/Divisi', $this->user->position ?: '-');
         $sheet->keyValue('Perusahaan', $this->user->company_name ?: '-');
         $sheet->keyValue('Periode', $this->periodLabel);
-
-        if ($this->reimbursement !== null) {
-            $sheet->keyValue('Kode pengajuan', $this->reimbursement->code);
-            $sheet->keyValue('Status', $this->reimbursement->isCancelled()
-                ? 'DIBATALKAN pada '.$this->reimbursement->cancelled_at->format('d/m/Y').' (tidak berlaku untuk diajukan)'
-                : $this->reimbursement->status()->label());
-        }
 
         $sheet->blank();
         $sheet->header(['Proyek', 'Client/Kode', 'Total Pemasukan', 'Total Pengeluaran', 'Selisih', 'Keterangan']);
@@ -203,7 +181,6 @@ final class ReimburseWorkbook
     private function differenceNote(int $difference): string
     {
         return match (true) {
-            (bool) $this->reimbursement?->isCancelled() => 'Dibatalkan',
             $difference > 0 => 'Sisa dana',
             $difference < 0 => 'Kurang, perlu diganti kantor',
             default => 'Lunas',

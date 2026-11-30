@@ -16,7 +16,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
-#[Fillable(['user_id', 'category_id', 'type', 'amount', 'description', 'transaction_date', 'source', 'chat_message_id', 'receipt_path', 'recurring_transaction_id', 'is_reimbursable', 'reimbursement_id', 'project_id'])]
+#[Fillable(['user_id', 'category_id', 'type', 'amount', 'description', 'transaction_date', 'source', 'chat_message_id', 'receipt_path', 'recurring_transaction_id', 'is_reimbursable', 'reimbursement_id', 'reimbursement_role', 'project_id'])]
 class Transaction extends Model
 {
     /** @use HasFactory<TransactionFactory> */
@@ -28,18 +28,35 @@ class Transaction extends Model
     public const RECEIPT_DISK = 'local';
 
     /**
-     * Kolom yang tidak boleh diubah selama pengeluaran masuk pengajuan reimburse (Diajukan/Sudah diganti).
+     * Peran transaksi di pengajuan: baris laporan (pengeluaran = DEBET, pemasukan proyek = KREDIT).
+     */
+    public const ROLE_ITEM = 'item';
+
+    /**
+     * Peran transaksi di pengajuan: transaksi penyelesaian otomatis (penggantian kekurangan / pengembalian sisa).
+     */
+    public const ROLE_SETTLEMENT = 'settlement';
+
+    /**
+     * Kolom yang tidak boleh diubah selama transaksi masuk pengajuan aktif (Diajukan/Selesai).
      */
     public const REIMBURSE_LOCKED_ATTRIBUTES = ['type', 'amount', 'project_id', 'is_reimbursable'];
 
     /**
      * Aturan reimburse yang selalu berlaku, dari mana pun transaksi disimpan (form, AI, seeder):
-     * pemasukan tidak pernah reimburse, dan pengeluaran yang diberi proyek otomatis reimburse.
+     * pemasukan dan transaksi penyelesaian tidak pernah reimburse, pengeluaran yang diberi proyek otomatis reimburse,
+     * dan transaksi yang masuk pengajuan tanpa peran dianggap baris laporan.
      */
     protected static function booted(): void
     {
         static::saving(function (Transaction $transaction): void {
-            if ($transaction->type === TransactionType::Pemasukan) {
+            if ($transaction->reimbursement_id === null) {
+                $transaction->reimbursement_role = null;
+            } elseif ($transaction->reimbursement_role === null) {
+                $transaction->reimbursement_role = self::ROLE_ITEM;
+            }
+
+            if ($transaction->type === TransactionType::Pemasukan || $transaction->reimbursement_role === self::ROLE_SETTLEMENT) {
                 $transaction->is_reimbursable = false;
             } elseif ($transaction->project_id !== null) {
                 $transaction->is_reimbursable = true;
@@ -137,6 +154,25 @@ class Transaction extends Model
     }
 
     /**
+     * Calon baris laporan yang belum masuk pengajuan: pengeluaran reimburse (DEBET) dan pemasukan proyek (KREDIT).
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function unsubmittedReportItems(Builder $query): void
+    {
+        $query->whereNull('reimbursement_id')
+            ->where(fn (Builder $query) => $query
+                ->where(fn (Builder $query) => $query->where('type', TransactionType::Pengeluaran)->where('is_reimbursable', true))
+                ->orWhere(fn (Builder $query) => $query->where('type', TransactionType::Pemasukan)->whereNotNull('project_id')));
+    }
+
+    public function isSettlement(): bool
+    {
+        return $this->reimbursement_role === self::ROLE_SETTLEMENT;
+    }
+
+    /**
      * Status reimburse pengeluaran ini, atau null kalau bukan pengeluaran reimburse.
      */
     public function reimburseStatus(): ?ReimburseStatus
@@ -164,12 +200,12 @@ class Transaction extends Model
 
         $code = $this->reimbursement->code;
 
-        if ($this->type === TransactionType::Pemasukan) {
-            return "Transaksi ini adalah penggantian reimburse {$code}. Batalkan status \"sudah diganti\" di halaman Reimburse kalau ingin mengubah atau menghapusnya.";
+        if ($this->isSettlement()) {
+            return "Transaksi ini adalah penyelesaian laporan reimburse {$code}. Batalkan penyelesaiannya di halaman Reimburse kalau ingin mengubah atau menghapusnya.";
         }
 
-        return $this->reimbursement->isReimbursed()
-                ? "Transaksi ini sudah diganti kantor lewat pengajuan {$code}. Batalkan dulu status \"sudah diganti\" lalu batalkan pengajuannya di halaman Reimburse sebelum mengubah nominal/proyek atau menghapusnya."
+        return $this->reimbursement->isSettled()
+                ? "Transaksi ini sudah diselesaikan lewat laporan reimburse {$code}. Batalkan dulu penyelesaiannya, lalu batalkan pengajuannya di halaman Reimburse sebelum mengubah nominal/proyek atau menghapusnya."
                 : "Transaksi ini sedang diajukan di laporan reimburse {$code}. Batalkan dulu pengajuannya di halaman Reimburse sebelum mengubah nominal/proyek atau menghapusnya.";
     }
 

@@ -7,6 +7,8 @@ use App\Models\Reimbursement;
 use App\Models\Transaction;
 use App\Services\Format\Rupiah;
 use App\Services\Reimburse\ReimbursementManager;
+use App\SettlementType;
+use App\TransactionType;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Validation\Rule;
@@ -59,6 +61,10 @@ class Reimburse extends Component
 
     public string $exportEndDate = '';
 
+    public ?int $settlingReimbursementId = null;
+
+    public string $settlementChoice = '';
+
     /**
      * @return Collection<int, Project>
      */
@@ -74,7 +80,7 @@ class Reimburse extends Component
     }
 
     /**
-     * Pengeluaran reimburse yang belum diajukan, sesuai filter proyek.
+     * Calon baris laporan yang belum diajukan (pengeluaran reimburse = DEBET, pemasukan proyek = KREDIT), sesuai filter.
      *
      * @return Collection<int, Transaction>
      */
@@ -83,56 +89,77 @@ class Reimburse extends Component
     {
         return Transaction::query()
             ->where('user_id', auth()->id())
-            ->unsubmittedReimbursable()
+            ->unsubmittedReportItems()
             ->when($this->projectFilter === self::FILTER_WITHOUT_PROJECT, fn ($query) => $query->whereNull('project_id'))
             ->when(ctype_digit($this->projectFilter), fn ($query) => $query->where('project_id', (int) $this->projectFilter))
             ->with(['category', 'project'])
             ->orderBy('transaction_date')
+            ->orderBy('created_at')
             ->orderBy('id')
             ->get();
     }
 
     /**
-     * Daftar belum diajukan dikelompokkan per proyek (tanpa proyek di akhir), beserta subtotalnya.
+     * Daftar belum diajukan per proyek (tanpa proyek di akhir) dengan Debet, Kredit, sisa periode sebelumnya, dan Sisa.
      *
-     * @return Collection<int, array{project: Project|null, transactions: Collection<int, Transaction>, subtotal: int}>
+     * @return Collection<int, array{project: Project|null, transactions: Collection<int, Transaction>, debit: int, credit: int, carried: int, carried_code: string|null, balance: int}>
      */
     #[Computed]
     public function unsubmittedGroups(): Collection
     {
         return $this->unsubmittedTransactions
             ->groupBy(fn (Transaction $transaction): string => (string) ($transaction->project_id ?? ''))
-            ->map(fn (Collection $transactions): array => [
-                'project' => $transactions->first()->project,
-                'transactions' => $transactions->values(),
-                'subtotal' => (int) $transactions->sum('amount'),
-            ])
+            ->map(function (Collection $transactions): array {
+                $project = $transactions->first()->project;
+                $carriedFrom = Reimbursement::pendingCarryFor(auth()->user(), $project?->id);
+                $carried = $carriedFrom?->balance() ?? 0;
+                $debit = (int) $transactions->where('type', TransactionType::Pengeluaran)->sum('amount');
+                $credit = (int) $transactions->where('type', TransactionType::Pemasukan)->sum('amount');
+
+                return [
+                    'project' => $project,
+                    'transactions' => $transactions->values(),
+                    'debit' => $debit,
+                    'credit' => $credit,
+                    'carried' => $carried,
+                    'carried_code' => $carriedFrom?->code,
+                    'balance' => $carried + $credit - $debit,
+                ];
+            })
             ->sortBy(fn (array $group): string => $group['project'] === null ? "\u{FFFF}" : mb_strtolower($group['project']->name))
             ->values();
     }
 
     /**
-     * @return array{total: int, count: int}
+     * Total pengeluaran (DEBET) yang belum diajukan dan jumlah baris belum diajukan, tanpa filter.
+     *
+     * @return array{total: int, count: int, credit_count: int}
      */
     #[Computed]
     public function unsubmittedSummary(): array
     {
-        $query = Transaction::query()->where('user_id', auth()->id())->unsubmittedReimbursable();
+        $rows = Transaction::query()->where('user_id', auth()->id())->unsubmittedReportItems()->get(['id', 'type', 'amount']);
+        $expenses = $rows->where('type', TransactionType::Pengeluaran);
 
-        return ['total' => (int) (clone $query)->sum('amount'), 'count' => $query->count()];
+        return ['total' => (int) $expenses->sum('amount'), 'count' => $expenses->count(), 'credit_count' => $rows->count() - $expenses->count()];
     }
 
     /**
-     * Total dan jumlah transaksi yang sedang dicentang (hanya yang masih belum diajukan).
+     * Ringkasan baris yang dicentang. mixed = true kalau berasal dari lebih dari satu proyek.
      *
-     * @return array{total: int, count: int}
+     * @return array{count: int, debit: int, credit: int, mixed: bool}
      */
     #[Computed]
     public function selectedSummary(): array
     {
         $selected = $this->unsubmittedTransactions->whereIn('id', $this->selectedIds());
 
-        return ['total' => (int) $selected->sum('amount'), 'count' => $selected->count()];
+        return [
+            'count' => $selected->count(),
+            'debit' => (int) $selected->where('type', TransactionType::Pengeluaran)->sum('amount'),
+            'credit' => (int) $selected->where('type', TransactionType::Pemasukan)->sum('amount'),
+            'mixed' => $selected->pluck('project_id')->unique()->count() > 1,
+        ];
     }
 
     /**
@@ -143,7 +170,7 @@ class Reimburse extends Component
     {
         return Reimbursement::query()
             ->where('user_id', auth()->id())
-            ->with(['transactions.project'])
+            ->with(['items.project', 'items.category', 'project', 'carriedFrom'])
             ->latest('submitted_at')
             ->latest('id')
             ->get();
@@ -157,6 +184,29 @@ class Reimburse extends Component
         }
 
         return Reimbursement::query()->where('user_id', auth()->id())->find($this->createdReimbursementId);
+    }
+
+    /**
+     * Pengajuan yang sedang dibuka di dialog "Selesaikan", beserta SISA dan pilihan penyelesaiannya.
+     *
+     * @return array{reimbursement: Reimbursement, balance: int, options: list<SettlementType>}|null
+     */
+    #[Computed]
+    public function settlement(): ?array
+    {
+        if ($this->settlingReimbursementId === null) {
+            return null;
+        }
+
+        $reimbursement = Reimbursement::query()->where('user_id', auth()->id())->find($this->settlingReimbursementId);
+
+        if ($reimbursement === null) {
+            return null;
+        }
+
+        $balance = $reimbursement->balance();
+
+        return ['reimbursement' => $reimbursement, 'balance' => $balance, 'options' => SettlementType::optionsFor($balance)];
     }
 
     public function updatedProjectFilter(): void
@@ -229,13 +279,69 @@ class Reimburse extends Component
         $this->dispatch('toast', message: "Pengajuan {$reimbursement->code} dibatalkan. Transaksinya kembali ke daftar belum diajukan.", type: 'success');
     }
 
-    public function markReimbursed(int $reimbursementId, ReimbursementManager $manager): void
+    public function openSettlement(int $reimbursementId): void
+    {
+        $reimbursement = $this->findOwnedReimbursement($reimbursementId);
+        $this->authorize('update', $reimbursement);
+
+        if ($reimbursement->isSettled() || $reimbursement->isCancelled()) {
+            $this->dispatch('toast', message: "Pengajuan {$reimbursement->code} tidak bisa diselesaikan lagi.", type: 'error');
+
+            return;
+        }
+
+        $this->settlingReimbursementId = $reimbursement->id;
+        $this->settlementChoice = SettlementType::optionsFor($reimbursement->balance())[0]->value;
+        unset($this->settlement);
+    }
+
+    public function closeSettlement(): void
+    {
+        $this->settlingReimbursementId = null;
+        $this->settlementChoice = '';
+    }
+
+    public function settle(ReimbursementManager $manager): void
+    {
+        $reimbursement = $this->findOwnedReimbursement((int) $this->settlingReimbursementId);
+        $this->authorize('update', $reimbursement);
+
+        $type = SettlementType::tryFrom($this->settlementChoice);
+
+        if ($type === null) {
+            $this->dispatch('toast', message: 'Pilih cara penyelesaian dulu.', type: 'error');
+
+            return;
+        }
+
+        try {
+            $created = $manager->settle($reimbursement, $type);
+        } catch (InvalidArgumentException $exception) {
+            $this->dispatch('toast', message: $exception->getMessage(), type: 'error');
+
+            return;
+        }
+
+        $this->closeSettlement();
+        $this->refreshLists();
+        $this->dispatch('transaction-saved');
+
+        $amount = Rupiah::format((int) $created->sum('amount'));
+        $this->dispatch('toast', message: match ($type) {
+            SettlementType::Reimbursed => "Laporan {$reimbursement->code} selesai. Penggantian kekurangan {$amount} dicatat sebagai pemasukan.",
+            SettlementType::Returned => "Laporan {$reimbursement->code} selesai. Pengembalian sisa {$amount} dicatat sebagai pengeluaran.",
+            SettlementType::CarriedForward => "Laporan {$reimbursement->code} selesai. Sisanya akan menjadi baris pembuka laporan berikutnya.",
+            SettlementType::Balanced => "Laporan {$reimbursement->code} selesai.",
+        }, type: 'success');
+    }
+
+    public function unsettle(int $reimbursementId, ReimbursementManager $manager): void
     {
         $reimbursement = $this->findOwnedReimbursement($reimbursementId);
         $this->authorize('update', $reimbursement);
 
         try {
-            $incomes = $manager->markReimbursed($reimbursement);
+            $manager->unsettle($reimbursement);
         } catch (InvalidArgumentException $exception) {
             $this->dispatch('toast', message: $exception->getMessage(), type: 'error');
 
@@ -244,23 +350,7 @@ class Reimburse extends Component
 
         $this->refreshLists();
         $this->dispatch('transaction-saved');
-        $this->dispatch('toast', message: "Pengajuan {$reimbursement->code} sudah diganti. Pemasukan ".Rupiah::format((int) $incomes->sum('amount')).' dicatat'.($incomes->count() > 1 ? " ({$incomes->count()} proyek)." : '.'), type: 'success');
-    }
-
-    public function unmarkReimbursed(int $reimbursementId, ReimbursementManager $manager): void
-    {
-        $reimbursement = $this->findOwnedReimbursement($reimbursementId);
-        $this->authorize('update', $reimbursement);
-
-        if (! $reimbursement->isReimbursed()) {
-            return;
-        }
-
-        $manager->unmarkReimbursed($reimbursement);
-
-        $this->refreshLists();
-        $this->dispatch('transaction-saved');
-        $this->dispatch('toast', message: "Status sudah diganti {$reimbursement->code} dibatalkan. Semua pemasukan penggantiannya dihapus.", type: 'success');
+        $this->dispatch('toast', message: "Penyelesaian {$reimbursement->code} dibatalkan. Pengajuannya kembali berstatus Diajukan.", type: 'success');
     }
 
     public function openProjectForm(?int $projectId = null): void
@@ -378,7 +468,7 @@ class Reimburse extends Component
     #[On('transaction-saved')]
     public function refreshLists(): void
     {
-        unset($this->projects, $this->unsubmittedTransactions, $this->unsubmittedGroups, $this->unsubmittedSummary, $this->selectedSummary, $this->reimbursements, $this->createdReimbursement);
+        unset($this->projects, $this->unsubmittedTransactions, $this->unsubmittedGroups, $this->unsubmittedSummary, $this->selectedSummary, $this->reimbursements, $this->createdReimbursement, $this->settlement);
     }
 
     /**

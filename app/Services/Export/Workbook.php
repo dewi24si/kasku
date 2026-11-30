@@ -3,6 +3,7 @@
 namespace App\Services\Export;
 
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -26,11 +27,19 @@ final class Workbook
 
     public function sheet(string $title): SheetWriter
     {
+        return new SheetWriter($this->worksheet($title));
+    }
+
+    /**
+     * Sheet kosong untuk tata letak bebas (misalnya format EXPENSE kantor).
+     */
+    public function worksheet(string $title): Worksheet
+    {
         $worksheet = $this->hasSheet ? $this->spreadsheet->createSheet() : $this->spreadsheet->getActiveSheet();
         $worksheet->setTitle($title);
         $this->hasSheet = true;
 
-        return new SheetWriter($worksheet);
+        return $worksheet;
     }
 
     public function download(string $fileName): StreamedResponse
