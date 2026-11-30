@@ -29,6 +29,8 @@ class FunctionDefinitions
                                     'amount' => ['type' => 'integer', 'description' => 'Jumlah dalam Rupiah, tanpa desimal.'],
                                     'description' => ['type' => 'string', 'description' => 'Catatan singkat opsional.'],
                                     'transaction_date' => ['type' => 'string', 'description' => 'Tanggal transaksi, format YYYY-MM-DD. Resolusikan kata relatif seperti "kemarin" menggunakan tanggal hari ini yang diberikan.'],
+                                    'reimbursable' => ['type' => 'boolean', 'description' => 'Opsional, hanya untuk pengeluaran. Isi true kalau user memakai uang pribadi untuk keperluan kantor yang nanti diganti, misalnya menyebut "reimburse", "buat kantor", "ditalangin dulu", atau "nanti diganti kantor".'],
+                                    'project_id' => ['type' => 'integer', 'description' => 'Opsional. ID proyek dari daftar proyek aktif yang diberikan, untuk pengeluaran maupun pemasukan proyek (uang muka/kasbon atau penggantian dari kantor). Jangan mengarang id. Pengeluaran dengan proyek otomatis dianggap reimburse.'],
                                     'receipt_items' => [
                                         'type' => 'array',
                                         'description' => 'Opsional. Daftar barang di foto struk untuk transaksi ini. Isi HANYA kalau transaksi berasal dari foto struk dan barangnya terbaca jelas. Jangan mengarang barang. Maksimal 50 barang.',
@@ -67,6 +69,8 @@ class FunctionDefinitions
                                 'amount' => ['type' => 'integer'],
                                 'description' => ['type' => 'string'],
                                 'transaction_date' => ['type' => 'string', 'description' => 'Format YYYY-MM-DD.'],
+                                'reimbursable' => ['type' => 'boolean', 'description' => 'Tandai/lepas tanda reimburse kantor. Hanya untuk pengeluaran.'],
+                                'project_id' => ['type' => 'integer', 'description' => 'ID proyek dari daftar proyek aktif. Isi 0 untuk melepas proyek. Jangan mengarang id.'],
                             ],
                         ],
                     ],

@@ -1,7 +1,14 @@
 <div class="space-y-4 lg:space-y-6">
-    <div class="hidden lg:block">
-        <h1 class="text-2xl font-bold tracking-tight">Riwayat Transaksi</h1>
-        <p class="text-sm text-neutral">Cari, saring, dan ekspor semua transaksimu</p>
+    <div class="flex items-center justify-between gap-3">
+        <div class="hidden lg:block">
+            <h1 class="text-2xl font-bold tracking-tight">Riwayat Transaksi</h1>
+            <p class="text-sm text-neutral">Cari, saring, dan ekspor semua transaksimu</p>
+        </div>
+
+        <a href="{{ route('reimburse') }}" class="btn btn-outline btn-sm w-full border-base-300 lg:w-auto">
+            <i data-lucide="briefcase" class="size-4"></i>
+            Reimburse kantor
+        </a>
     </div>
 
     <div class="space-y-3 rounded-box border border-base-300 bg-base-100 p-3 lg:flex lg:flex-wrap lg:items-center lg:gap-2 lg:space-y-0 lg:p-4">
@@ -48,7 +55,7 @@
             <p class="mb-1.5 text-xs text-neutral lg:hidden">
                 Ekspor {{ $this->hasActiveFilters ? 'sesuai filter' : 'semua transaksi' }}
             </p>
-            <div class="grid grid-cols-2 gap-2 lg:flex">
+            <div class="grid grid-cols-3 gap-2 lg:flex">
                 <a
                     href="{{ route('riwayat.ekspor', $exportFilters) }}"
                     class="btn btn-outline btn-primary btn-sm w-full lg:w-auto"
@@ -66,6 +73,15 @@
                 >
                     <i data-lucide="file-text" class="size-4"></i>
                     PDF
+                </a>
+                <a
+                    href="{{ route('riwayat.ekspor-excel', $exportFilters) }}"
+                    class="btn btn-outline btn-primary btn-sm w-full lg:w-auto"
+                    title="Ekspor Excel {{ $this->hasActiveFilters ? 'sesuai filter' : 'semua transaksi' }}"
+                    download
+                >
+                    <i data-lucide="file-spreadsheet" class="size-4"></i>
+                    Excel
                 </a>
             </div>
         </div>
@@ -113,13 +129,16 @@
                                             @if ($transaction->hasReceiptPhoto())
                                                 <x-receipt-indicator />
                                             @endif
+                                            @if ($transaction->is_reimbursable)
+                                                <x-reimburse-label />
+                                            @endif
                                             <x-ledger-leader />
                                             <p class="rupiah shrink-0 grow-0 text-sm {{ $isExpense ? 'text-error' : 'text-success' }}">
                                                 {{ $isExpense ? '-' : '+' }}Rp{{ number_format($transaction->amount, 0, ',', '.') }}
                                             </p>
                                         </div>
                                         <p class="truncate text-xs text-neutral">
-                                            {{ $transaction->category->name }} &middot; {{ $transaction->transaction_date->translatedFormat('d M') }}
+                                            {{ $transaction->category->name }} &middot; {{ $transaction->transaction_date->translatedFormat('d M') }}@if ($transaction->project) &middot; {{ $transaction->project->name }}@endif
                                         </p>
                                     </div>
                                 </button>
@@ -150,7 +169,12 @@
                                     <td>
                                         <div class="flex items-center gap-2">
                                             <x-category-icon :icon="$transaction->category?->icon" />
-                                            <span class="whitespace-nowrap">{{ $transaction->category->name }}</span>
+                                            <div class="min-w-0">
+                                                <span class="whitespace-nowrap">{{ $transaction->category->name }}</span>
+                                                @if ($transaction->project)
+                                                    <p class="truncate text-xs text-neutral">{{ $transaction->project->name }}</p>
+                                                @endif
+                                            </div>
                                         </div>
                                     </td>
                                     <td class="max-w-64">
@@ -158,6 +182,9 @@
                                             <p class="truncate" title="{{ $transaction->description }}">{{ $transaction->description ?: '-' }}</p>
                                             @if ($transaction->hasReceiptPhoto())
                                                 <x-receipt-indicator />
+                                            @endif
+                                            @if ($transaction->is_reimbursable)
+                                                <x-reimburse-label />
                                             @endif
                                         </div>
                                     </td>

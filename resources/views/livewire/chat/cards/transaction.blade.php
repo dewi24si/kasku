@@ -30,6 +30,9 @@
                 <div class="min-w-0 flex-1">
                     <div class="flex items-baseline gap-2">
                         <p @class(['truncate text-sm font-medium', 'line-through text-neutral' => $isDeleted])>{{ $trx['description'] ?: ($trx['category']['name'] ?? '-') }}</p>
+                        @if (! empty($trx['is_reimbursable']))
+                            <x-reimburse-label />
+                        @endif
                         <x-ledger-leader />
                         <p @class([
                             'rupiah shrink-0 text-sm',
@@ -39,7 +42,7 @@
                         ])>{{ $isExpense ? '-' : '+' }}{{ $formatRupiah($trx['amount']) }}</p>
                     </div>
                     <p class="truncate text-xs text-neutral">
-                        {{ $trx['category']['name'] ?? '-' }} &middot; {{ \Illuminate\Support\Carbon::parse($trx['transaction_date'])->translatedFormat('d M Y') }}
+                        {{ $trx['category']['name'] ?? '-' }} &middot; {{ \Illuminate\Support\Carbon::parse($trx['transaction_date'])->translatedFormat('d M Y') }}@if (! empty($trx['project']['name'])) &middot; {{ $trx['project']['name'] }}@endif
                     </p>
                     @if (! empty($trx['receipt_items_count']))
                         <p class="mt-0.5 inline-flex items-center gap-1 text-xs text-neutral">

@@ -8,7 +8,9 @@ use App\Models\AiFunctionLog;
 use App\Models\Budget;
 use App\Models\Category;
 use App\Models\ChatMessage;
+use App\Models\Project;
 use App\Models\RecurringTransaction;
+use App\Models\Reimbursement;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Services\Ai\Contracts\AiFunction;
@@ -16,6 +18,7 @@ use App\Services\Ai\Functions\CekBudgetFunction;
 use App\Services\Ai\Functions\RingkasanFunction;
 use App\Services\Ai\Functions\TambahTransaksiFunction;
 use App\Services\Recurring\RecurringTransactionScheduler;
+use App\Services\Reimburse\ReimbursementManager;
 use App\TransactionSource;
 use App\TransactionType;
 use Illuminate\Database\Seeder;
@@ -69,6 +72,7 @@ class DemoSeeder extends Seeder
             $this->seedHistory($user, $today);
             $this->seedWeeklySpike($user, $today);
             $this->insertRows();
+            $this->seedReimburse($user, $today);
             $this->seedBudgets($user, $today);
             $this->seedRecurringTransactions($user, $today);
             $this->seedChatConversation($user, $today);
@@ -98,13 +102,21 @@ class DemoSeeder extends Seeder
 
         $user = User::query()->updateOrCreate(
             ['email' => self::DEMO_EMAIL],
-            ['name' => 'Demo Kasku', 'password' => $password],
+            [
+                'name' => 'Demo Kasku',
+                'password' => $password,
+                'company_name' => 'PT Cipta Solusi Digital',
+                'position' => 'Staf Implementasi Sistem',
+                'supervisor_name' => 'Rina Wulandari',
+            ],
         );
         $user->forceFill(['email_verified_at' => now(), 'onboarding_dismissed_at' => now()])->save();
 
         ChatMessage::query()->where('user_id', $user->id)->delete();
         AiFunctionLog::query()->where('user_id', $user->id)->delete();
+        Reimbursement::query()->where('user_id', $user->id)->delete();
         Transaction::withTrashed()->where('user_id', $user->id)->forceDelete();
+        Project::query()->where('user_id', $user->id)->delete();
         Budget::query()->where('user_id', $user->id)->delete();
         RecurringTransaction::query()->where('user_id', $user->id)->delete();
         Category::query()->where('user_id', $user->id)->delete();
@@ -238,6 +250,55 @@ class DemoSeeder extends Seeder
 
         $this->expense($user, $spikeDate, 'Belanja', 'Sepatu kuliah baru', 349_000, TransactionSource::Manual);
         $this->expense($user, $spikeDate, 'Belanja', 'Checkout keranjang belanja online', 128_000, TransactionSource::Chat);
+    }
+
+    /**
+     * Data reimburse kantor: dua proyek, uang muka proyek, pengeluaran reimburse di dua proyek, dan satu pengajuan
+     * bulan lalu yang sudah diganti kantor per proyek
+     * (didahului satu pengajuan yang dibatalkan). Pengeluaran bulan ini sengaja belum diajukan supaya halaman Reimburse terisi.
+     */
+    private function seedReimburse(User $user, Carbon $today): void
+    {
+        $bpbd = Project::query()->create(['user_id' => $user->id, 'name' => 'BPBD Riau', 'client' => 'BPBD Provinsi Riau', 'code' => 'PRJ-2026-07']);
+        $kominfo = Project::query()->create(['user_id' => $user->id, 'name' => 'Diskominfo', 'client' => 'Diskominfo Pekanbaru', 'code' => 'PRJ-2026-11']);
+
+        $lastMonth = $today->copy()->subMonthNoOverflow()->startOfMonth();
+        $thisMonth = fn (int $daysAgo): Carbon => $today->copy()->subDays($daysAgo)->max($today->copy()->startOfMonth());
+
+        $this->officeTransaction($user, $bpbd, 'Lainnya', TransactionType::Pemasukan, $lastMonth->copy()->addDays(8), 'Uang muka perjalanan proyek BPBD', 500_000);
+
+        $grab = $this->officeTransaction($user, $bpbd, 'Transport', TransactionType::Pengeluaran, $lastMonth->copy()->addDays(9), 'Grab ke kantor BPBD', 52_000);
+        $meeting = $this->officeTransaction($user, $bpbd, 'Makan & Minum', TransactionType::Pengeluaran, $lastMonth->copy()->addDays(10), 'Konsumsi rapat koordinasi BPBD', 185_000);
+        $parking = $this->officeTransaction($user, $kominfo, 'Transport', TransactionType::Pengeluaran, $lastMonth->copy()->addDays(11), 'Parkir gedung Diskominfo', 10_000);
+
+        // Pengajuan pertama dibatalkan karena parkir Diskominfo lupa dimasukkan, lalu diajukan ulang lengkap
+        // dengan kode baru (kode lama tidak dipakai ulang) dan sudah diganti kantor per proyek.
+        $manager = app(ReimbursementManager::class);
+        $firstSubmission = $manager->submit($user, [$grab->id, $meeting->id], $lastMonth->copy()->addDays(12)->setTime(9, 0));
+        $manager->cancel($firstSubmission, $lastMonth->copy()->addDays(13)->setTime(8, 30));
+
+        $reimbursement = $manager->submit($user, [$grab->id, $meeting->id, $parking->id], $lastMonth->copy()->addDays(13)->setTime(9, 0));
+        $manager->markReimbursed($reimbursement, $lastMonth->copy()->addDays(20)->setTime(10, 0));
+
+        $this->officeTransaction($user, $kominfo, 'Belanja', TransactionType::Pengeluaran, $thisMonth(6), 'ATK presentasi Diskominfo', 86_500);
+        $this->officeTransaction($user, $bpbd, 'Transport', TransactionType::Pengeluaran, $thisMonth(1), 'Grab ke BPBD untuk serah terima', 45_000);
+    }
+
+    private function officeTransaction(User $user, Project $project, string $categoryName, TransactionType $type, Carbon $date, string $description, int $amount): Transaction
+    {
+        $categories = $type === TransactionType::Pemasukan ? $this->incomeCategories : $this->expenseCategories;
+
+        return Transaction::query()->create([
+            'user_id' => $user->id,
+            'category_id' => $categories->get($categoryName)->id,
+            'type' => $type,
+            'amount' => $amount,
+            'description' => $description,
+            'transaction_date' => $date->toDateString(),
+            'source' => TransactionSource::Manual,
+            'project_id' => $project->id,
+            'is_reimbursable' => $type === TransactionType::Pengeluaran,
+        ]);
     }
 
     /**

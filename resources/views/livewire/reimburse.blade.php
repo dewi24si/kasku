@@ -1,0 +1,411 @@
+@php
+    $formatRupiah = fn (int $amount): string => \App\Services\Format\Rupiah::format($amount);
+    $unsubmitted = $this->unsubmittedSummary;
+    $selected = $this->selectedSummary;
+    $visibleIds = $this->unsubmittedTransactions->modelKeys();
+@endphp
+
+<div class="space-y-4 lg:space-y-6">
+    <div class="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+        <div>
+            <a href="{{ route('riwayat') }}" class="mb-2 inline-flex items-center gap-1 text-xs text-neutral hover:text-base-content lg:hidden">
+                <i data-lucide="chevron-left" class="size-3.5"></i>
+                Riwayat
+            </a>
+            <h1 class="text-xl font-bold tracking-tight lg:text-2xl">Reimburse</h1>
+            <p class="text-sm text-neutral">Kumpulkan pengeluaran kantor yang kamu talangi, lalu buat laporan untuk diajukan.</p>
+        </div>
+
+        <button type="button" wire:click="openExportForm" class="btn btn-outline btn-primary btn-sm">
+            <i data-lucide="file-spreadsheet" class="size-4"></i>
+            Ekspor Excel
+        </button>
+    </div>
+
+    @if ($report = $this->createdReimbursement)
+        <div class="card border border-primary/40 bg-base-100" role="status">
+            <div class="card-body gap-3">
+                <div class="flex items-start justify-between gap-2">
+                    <div>
+                        <p class="label-struk text-primary">Laporan dibuat</p>
+                        <p class="mt-1 font-semibold">{{ $report->code }}</p>
+                        <p class="text-xs text-neutral">Unduh laporannya, lalu serahkan ke kantor untuk disetujui.</p>
+                    </div>
+                    <button type="button" wire:click="dismissCreatedReport" class="btn btn-ghost btn-sm btn-square text-neutral" aria-label="Tutup">
+                        <i data-lucide="x" class="size-4"></i>
+                    </button>
+                </div>
+                <div class="grid grid-cols-2 gap-2 sm:flex">
+                    <a href="{{ route('reimburse.pdf', $report) }}" class="btn btn-primary btn-sm" download>
+                        <i data-lucide="file-text" class="size-4"></i>
+                        Unduh PDF
+                    </a>
+                    <a href="{{ route('reimburse.excel', $report) }}" class="btn btn-outline btn-primary btn-sm" download>
+                        <i data-lucide="file-spreadsheet" class="size-4"></i>
+                        Unduh Excel
+                    </a>
+                </div>
+            </div>
+        </div>
+    @endif
+
+    <div class="space-y-4 lg:grid lg:grid-cols-5 lg:items-start lg:gap-6 lg:space-y-0">
+        {{-- Belum diajukan --}}
+        <section class="card border border-base-300 bg-base-100 lg:col-span-3" aria-labelledby="belum-diajukan-title">
+            <div class="card-body gap-3">
+                <div class="flex items-start justify-between gap-2">
+                    <div>
+                        <p id="belum-diajukan-title" class="label-struk">Belum diajukan</p>
+                        <p class="rupiah mt-1 text-lg font-semibold">{{ $formatRupiah($unsubmitted['total']) }}</p>
+                        <p class="text-xs text-neutral">{{ $unsubmitted['count'] }} transaksi</p>
+                    </div>
+                    <i data-lucide="receipt" class="size-4 text-neutral"></i>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2">
+                    <select wire:model.live="projectFilter" class="select select-sm min-w-0 flex-1" aria-label="Filter proyek">
+                        <option value="">Semua proyek</option>
+                        @foreach ($this->projects as $project)
+                            <option value="{{ $project->id }}">{{ $project->name }}{{ $project->is_active ? '' : ' (arsip)' }}</option>
+                        @endforeach
+                        <option value="{{ \App\Livewire\Reimburse::FILTER_WITHOUT_PROJECT }}">Tanpa proyek</option>
+                    </select>
+
+                    @if ($visibleIds !== [])
+                        <button type="button" wire:click="toggleSelectAll" class="btn btn-ghost btn-sm text-neutral">
+                            <i data-lucide="check" class="size-4"></i>
+                            {{ array_diff($visibleIds, array_map('intval', $selectedTransactionIds)) === [] ? 'Batal pilih' : 'Pilih semua' }}
+                        </button>
+                    @endif
+                </div>
+
+                @if ($this->unsubmittedGroups->isEmpty())
+                    <div class="flex flex-col items-center gap-2 rounded-field border border-dashed border-base-300 py-10 text-center text-neutral">
+                        <i data-lucide="inbox" class="size-8"></i>
+                        <p class="text-sm">Belum ada pengeluaran reimburse{{ $projectFilter !== '' ? ' di filter ini' : '' }}.</p>
+                        <p class="max-w-64 text-xs">Tandai pengeluaran "Untuk reimburse kantor" di form transaksi, atau tulis di chat: "grab ke klien 45rb, reimburse".</p>
+                    </div>
+                @else
+                    <div class="space-y-4">
+                        @foreach ($this->unsubmittedGroups as $group)
+                            <div wire:key="group-{{ $group['project']?->id ?? 'tanpa' }}">
+                                <div class="mb-1.5 flex items-baseline gap-2 border-b border-base-300 pb-1.5">
+                                    <p class="label-struk truncate">{{ $group['project']?->name ?? 'Tanpa proyek' }}</p>
+                                    <x-ledger-leader />
+                                    <p class="rupiah shrink-0 text-xs font-semibold">{{ $formatRupiah($group['subtotal']) }}</p>
+                                </div>
+
+                                <div class="divide-y divide-base-300">
+                                    @foreach ($group['transactions'] as $transaction)
+                                        <label wire:key="unsubmitted-{{ $transaction->id }}" class="flex cursor-pointer items-center gap-3 py-2.5 hover:bg-base-200/60">
+                                            <input type="checkbox" wire:model.live="selectedTransactionIds" value="{{ $transaction->id }}" class="checkbox checkbox-primary checkbox-sm" aria-label="Pilih {{ $transaction->description ?: $transaction->category->name }}">
+                                            <div class="min-w-0 flex-1">
+                                                <div class="flex items-baseline gap-2">
+                                                    <p class="truncate text-sm font-medium">{{ $transaction->description ?: $transaction->category->name }}</p>
+                                                    @if ($transaction->hasReceiptPhoto())
+                                                        <x-receipt-indicator />
+                                                    @endif
+                                                    <x-ledger-leader />
+                                                    <p class="rupiah shrink-0 text-sm text-error">-{{ $formatRupiah($transaction->amount) }}</p>
+                                                </div>
+                                                <p class="truncate text-xs text-neutral">
+                                                    {{ $transaction->category->name }} &middot; {{ $transaction->transaction_date->translatedFormat('d M Y') }}
+                                                </p>
+                                            </div>
+                                        </label>
+                                    @endforeach
+                                </div>
+                            </div>
+                        @endforeach
+                    </div>
+
+                    <div class="sticky bottom-20 z-10 -mx-2 flex items-center justify-between gap-3 rounded-field border border-base-300 bg-base-100 p-3 shadow-sm lg:bottom-4">
+                        <div class="min-w-0">
+                            <p class="label-struk">Dipilih &middot; {{ $selected['count'] }}</p>
+                            <p class="rupiah font-semibold">{{ $formatRupiah($selected['total']) }}</p>
+                        </div>
+                        <button
+                            type="button"
+                            wire:click="createReport"
+                            wire:confirm="Buat laporan reimburse dari {{ $selected['count'] }} transaksi terpilih?"
+                            class="btn btn-primary btn-sm"
+                            @disabled($selected['count'] === 0)
+                            wire:loading.attr="disabled"
+                            wire:target="createReport"
+                        >
+                            <span wire:loading.remove wire:target="createReport" class="inline-flex items-center gap-1.5">
+                                <i data-lucide="file-text" class="size-4"></i>
+                                Buat Laporan
+                            </span>
+                            <span wire:loading wire:target="createReport" class="loading loading-spinner loading-sm"></span>
+                        </button>
+                    </div>
+                @endif
+            </div>
+        </section>
+
+        <div class="space-y-4 lg:col-span-2 lg:space-y-6">
+            {{-- Proyek Saya --}}
+            <section class="card border border-base-300 bg-base-100" aria-labelledby="proyek-saya-title">
+                <div class="card-body gap-3">
+                    <div class="flex items-center justify-between">
+                        <p id="proyek-saya-title" class="flex items-center gap-2 text-sm font-semibold">
+                            <i data-lucide="briefcase" class="size-4"></i>
+                            Proyek Saya
+                        </p>
+                        <button type="button" wire:click="openProjectForm" class="btn btn-ghost btn-xs">
+                            <i data-lucide="plus" class="size-3.5"></i>
+                            Tambah
+                        </button>
+                    </div>
+
+                    @if ($this->projects->isEmpty())
+                        <p class="rounded-field border border-dashed border-base-300 p-4 text-center text-xs text-neutral">
+                            Belum ada proyek. Tambahkan proyek kantor supaya pengeluaran reimburse bisa dikelompokkan.
+                        </p>
+                    @else
+                        <div class="divide-y divide-base-300">
+                            @foreach ($this->projects as $project)
+                                <div wire:key="project-{{ $project->id }}" class="flex items-center gap-2 py-2.5 first:pt-0 last:pb-0">
+                                    <div class="min-w-0 flex-1">
+                                        <div class="flex items-center gap-2">
+                                            <p @class(['truncate text-sm font-medium', 'text-neutral' => ! $project->is_active])>{{ $project->name }}</p>
+                                            @unless ($project->is_active)
+                                                <span class="label-struk rounded-selector border border-base-300 px-1.5 text-[0.625rem]">Arsip</span>
+                                            @endunless
+                                        </div>
+                                        <p class="truncate text-xs text-neutral">
+                                            {{ $project->clientAndCode() ?? 'Tanpa client/kode' }} &middot; {{ $project->transactions_count }} transaksi
+                                        </p>
+                                    </div>
+                                    <button type="button" wire:click="openProjectForm({{ $project->id }})" class="btn btn-ghost btn-xs btn-square text-neutral" aria-label="Ubah proyek {{ $project->name }}">
+                                        <i data-lucide="pencil" class="size-3.5"></i>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        wire:click="toggleArchiveProject({{ $project->id }})"
+                                        class="btn btn-ghost btn-xs btn-square text-neutral"
+                                        aria-label="{{ $project->is_active ? 'Arsipkan' : 'Aktifkan' }} proyek {{ $project->name }}"
+                                        title="{{ $project->is_active ? 'Arsipkan' : 'Aktifkan lagi' }}"
+                                    >
+                                        <i data-lucide="{{ $project->is_active ? 'archive' : 'archive-arrow-up' }}" class="size-3.5"></i>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        wire:click="deleteProject({{ $project->id }})"
+                                        wire:confirm="Hapus proyek {{ $project->name }}?"
+                                        class="btn btn-ghost btn-xs btn-square text-error"
+                                        aria-label="Hapus proyek {{ $project->name }}"
+                                    >
+                                        <i data-lucide="trash-2" class="size-3.5"></i>
+                                    </button>
+                                </div>
+                            @endforeach
+                        </div>
+                    @endif
+                </div>
+            </section>
+
+            {{-- Riwayat pengajuan --}}
+            <section class="card border border-base-300 bg-base-100" aria-labelledby="riwayat-pengajuan-title">
+                <div class="card-body gap-3">
+                    <p id="riwayat-pengajuan-title" class="flex items-center gap-2 text-sm font-semibold">
+                        <i data-lucide="history" class="size-4"></i>
+                        Riwayat pengajuan
+                    </p>
+
+                    @if ($this->reimbursements->isEmpty())
+                        <p class="rounded-field border border-dashed border-base-300 p-4 text-center text-xs text-neutral">
+                            Belum ada pengajuan. Pilih pengeluaran di daftar "Belum diajukan", lalu tekan Buat Laporan.
+                        </p>
+                    @else
+                        <div class="space-y-3">
+                            @foreach ($this->reimbursements as $reimbursement)
+                                @php
+                                    $isReimbursed = $reimbursement->isReimbursed();
+                                    $isCancelled = $reimbursement->isCancelled();
+                                    $history = $reimbursement->historySummary();
+                                    $projectNames = collect($history['projects']);
+                                @endphp
+                                <div wire:key="reimbursement-{{ $reimbursement->id }}" @class(['rounded-field border border-base-300 p-3', 'bg-base-200/60 text-neutral' => $isCancelled])>
+                                    <div class="flex items-start justify-between gap-2">
+                                        <div class="min-w-0">
+                                            <p @class(['rupiah text-sm font-semibold', 'line-through' => $isCancelled])>{{ $reimbursement->code }}</p>
+                                            <p class="text-xs text-neutral">Diajukan {{ $reimbursement->submitted_at?->translatedFormat('d M Y') ?? '-' }}</p>
+                                        </div>
+                                        <span @class([
+                                            'shrink-0 rounded-selector border px-2 py-0.5 text-xs font-medium',
+                                            'border-base-300 bg-base-200 text-neutral' => $isCancelled,
+                                            'border-success/50 text-success' => ! $isCancelled && $isReimbursed,
+                                            'border-warning/50 text-warning' => ! $isCancelled && ! $isReimbursed,
+                                        ])>{{ $reimbursement->status()->label() }}</span>
+                                    </div>
+
+                                    <p class="mt-2 truncate text-xs text-neutral" title="{{ $projectNames->implode(', ') }}">
+                                        <i data-lucide="briefcase" class="inline size-3"></i>
+                                        {{ $projectNames->implode(', ') ?: '-' }}
+                                    </p>
+
+                                    <div class="mt-1 flex items-baseline gap-2 text-sm">
+                                        <p class="text-neutral">{{ $history['count'] }} transaksi</p>
+                                        <x-ledger-leader />
+                                        <p class="rupiah shrink-0 font-semibold">{{ $formatRupiah($history['total']) }}</p>
+                                    </div>
+
+                                    @if ($isCancelled)
+                                        <p class="mt-1 text-xs">Dibatalkan {{ $reimbursement->cancelled_at->translatedFormat('d M Y') }}. Transaksinya sudah kembali ke daftar belum diajukan.</p>
+                                    @elseif ($isReimbursed)
+                                        <p class="mt-1 text-xs text-success">Diganti {{ $reimbursement->reimbursed_at->translatedFormat('d M Y') }}, tercatat sebagai pemasukan.</p>
+                                    @endif
+
+                                    <div class="mt-3 grid grid-cols-2 gap-2 border-t border-dashed border-base-content/30 pt-3">
+                                        <a href="{{ route('reimburse.pdf', $reimbursement) }}" class="btn btn-outline btn-xs border-base-300" download>
+                                            <i data-lucide="file-text" class="size-3.5"></i>
+                                            Unduh PDF
+                                        </a>
+                                        <a href="{{ route('reimburse.excel', $reimbursement) }}" class="btn btn-outline btn-xs border-base-300" download>
+                                            <i data-lucide="file-spreadsheet" class="size-3.5"></i>
+                                            Unduh Excel
+                                        </a>
+
+                                        @if ($isCancelled)
+                                            {{-- Pengajuan dibatalkan hanya bisa diunduh untuk arsip, tanpa aksi lain. --}}
+                                        @elseif ($isReimbursed)
+                                            <button
+                                                type="button"
+                                                wire:click="unmarkReimbursed({{ $reimbursement->id }})"
+                                                wire:confirm="Batalkan status sudah diganti untuk {{ $reimbursement->code }}? Semua pemasukan penggantiannya akan dihapus."
+                                                class="btn btn-ghost btn-xs col-span-2 text-neutral"
+                                            >
+                                                <i data-lucide="rotate-ccw" class="size-3.5"></i>
+                                                Batalkan status sudah diganti
+                                            </button>
+                                        @else
+                                            <button
+                                                type="button"
+                                                wire:click="markReimbursed({{ $reimbursement->id }})"
+                                                wire:confirm="Tandai {{ $reimbursement->code }} sudah diganti kantor? Pemasukan {{ $formatRupiah($history['total']) }} akan dicatat otomatis per proyek."
+                                                class="btn btn-primary btn-xs"
+                                            >
+                                                <i data-lucide="circle-check" class="size-3.5"></i>
+                                                Tandai sudah diganti
+                                            </button>
+                                            <button
+                                                type="button"
+                                                wire:click="cancelReimbursement({{ $reimbursement->id }})"
+                                                wire:confirm="Batalkan pengajuan {{ $reimbursement->code }}? Transaksinya kembali ke daftar belum diajukan."
+                                                class="btn btn-ghost btn-xs text-error"
+                                            >
+                                                <i data-lucide="x" class="size-3.5"></i>
+                                                Batalkan pengajuan
+                                            </button>
+                                        @endif
+                                    </div>
+                                </div>
+                            @endforeach
+                        </div>
+                    @endif
+                </div>
+            </section>
+        </div>
+    </div>
+
+    @if ($showProjectForm)
+        <div class="fixed inset-0 z-40 flex items-end justify-center bg-black/40 sm:items-center" wire:click.self="closeProjectForm">
+            <div class="max-h-[90vh] w-full max-w-sm overflow-y-auto rounded-t-box border border-base-300 bg-base-100 p-5 sm:rounded-box">
+                <div class="mb-4 flex items-start justify-between gap-2">
+                    <div>
+                        <p class="label-struk">{{ $editingProjectId ? 'Ubah proyek' : 'Proyek baru' }}</p>
+                        <h2 class="mt-1 text-lg font-semibold">{{ $editingProjectId ? 'Ubah' : 'Tambah' }} Proyek</h2>
+                    </div>
+                    <button type="button" wire:click="closeProjectForm" class="btn btn-ghost btn-sm btn-square text-neutral" aria-label="Tutup">
+                        <i data-lucide="x" class="size-4"></i>
+                    </button>
+                </div>
+
+                <form wire:submit="saveProject" class="space-y-3">
+                    <fieldset class="fieldset">
+                        <legend class="fieldset-legend">Nama proyek</legend>
+                        <input type="text" wire:model="projectName" maxlength="100" class="input w-full" placeholder="BPBD">
+                        @error('projectName')
+                            <p class="fieldset-label text-error">{{ $message }}</p>
+                        @enderror
+                    </fieldset>
+
+                    <fieldset class="fieldset">
+                        <legend class="fieldset-legend">Client (opsional)</legend>
+                        <input type="text" wire:model="projectClient" maxlength="100" class="input w-full" placeholder="BPBD Provinsi Riau">
+                        @error('projectClient')
+                            <p class="fieldset-label text-error">{{ $message }}</p>
+                        @enderror
+                    </fieldset>
+
+                    <fieldset class="fieldset">
+                        <legend class="fieldset-legend">Kode proyek kantor (opsional)</legend>
+                        <input type="text" wire:model="projectCode" maxlength="50" class="input w-full" placeholder="PRJ-2026-07">
+                        @error('projectCode')
+                            <p class="fieldset-label text-error">{{ $message }}</p>
+                        @enderror
+                    </fieldset>
+
+                    <div class="flex gap-2 border-t border-base-300 pt-4">
+                        <button type="button" wire:click="closeProjectForm" class="btn btn-outline flex-1 border-base-300">Batal</button>
+                        <button type="submit" class="btn btn-primary flex-1" wire:loading.attr="disabled" wire:target="saveProject">
+                            <span wire:loading.remove wire:target="saveProject">Simpan</span>
+                            <span wire:loading wire:target="saveProject" class="loading loading-spinner loading-sm"></span>
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    @endif
+
+    @if ($showExportForm)
+        <div class="fixed inset-0 z-40 flex items-end justify-center bg-black/40 sm:items-center" wire:click.self="closeExportForm">
+            <div class="max-h-[90vh] w-full max-w-sm overflow-y-auto rounded-t-box border border-base-300 bg-base-100 p-5 sm:rounded-box">
+                <div class="mb-4 flex items-start justify-between gap-2">
+                    <div>
+                        <p class="label-struk">Ekspor Excel</p>
+                        <h2 class="mt-1 text-lg font-semibold">Rekap Proyek</h2>
+                        <p class="text-xs text-neutral">Pemasukan dan pengeluaran proyek dipisah per sheet.</p>
+                    </div>
+                    <button type="button" wire:click="closeExportForm" class="btn btn-ghost btn-sm btn-square text-neutral" aria-label="Tutup">
+                        <i data-lucide="x" class="size-4"></i>
+                    </button>
+                </div>
+
+                <form method="GET" action="{{ route('reimburse.ekspor-excel') }}" class="space-y-3" x-on:submit="$wire.closeExportForm()">
+                    <fieldset class="fieldset">
+                        <legend class="fieldset-legend">Proyek</legend>
+                        <select name="project_id" wire:model="exportProjectId" class="select w-full">
+                            <option value="">Semua proyek</option>
+                            @foreach ($this->projects as $project)
+                                <option value="{{ $project->id }}">{{ $project->name }}{{ $project->is_active ? '' : ' (arsip)' }}</option>
+                            @endforeach
+                        </select>
+                    </fieldset>
+
+                    <div class="grid grid-cols-2 gap-2">
+                        <fieldset class="fieldset">
+                            <legend class="fieldset-legend">Dari tanggal</legend>
+                            <input type="date" name="start_date" wire:model="exportStartDate" class="input w-full" required>
+                        </fieldset>
+                        <fieldset class="fieldset">
+                            <legend class="fieldset-legend">Sampai tanggal</legend>
+                            <input type="date" name="end_date" wire:model="exportEndDate" class="input w-full" required>
+                        </fieldset>
+                    </div>
+
+                    <div class="flex gap-2 border-t border-base-300 pt-4">
+                        <button type="button" wire:click="closeExportForm" class="btn btn-outline flex-1 border-base-300">Batal</button>
+                        <button type="submit" class="btn btn-primary flex-1">
+                            <i data-lucide="download" class="size-4"></i>
+                            Unduh
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    @endif
+
+</div>

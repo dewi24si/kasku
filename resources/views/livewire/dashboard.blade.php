@@ -153,6 +153,22 @@
         </dl>
     </section>
 
+    @if ($pendingReimburse = $this->pendingReimburse)
+        <a href="{{ route('reimburse') }}" class="flex items-center gap-3 rounded-box border border-base-300 bg-base-100 p-4 transition-colors hover:bg-base-200/60">
+            <span class="flex size-9 shrink-0 items-center justify-center rounded-field border border-base-300 bg-base-200 text-base-content">
+                <i data-lucide="briefcase" class="size-4"></i>
+            </span>
+            <div class="min-w-0 flex-1">
+                <p class="label-struk">Reimburse belum diajukan</p>
+                <p class="text-sm">
+                    <span class="rupiah font-semibold">{{ \App\Services\Format\Rupiah::format($pendingReimburse['total']) }}</span>
+                    <span class="text-neutral">({{ $pendingReimburse['count'] }} transaksi)</span>
+                </p>
+            </div>
+            <i data-lucide="chevron-right" class="size-4 shrink-0 text-neutral"></i>
+        </a>
+    @endif
+
     @if ($this->isCurrentPeriod)
         <section class="rounded-box border border-base-300 bg-base-100 p-4 lg:p-5">
             <div class="mb-3 flex items-center gap-2">
@@ -243,13 +259,16 @@
                                         @if ($transaction->hasReceiptPhoto())
                                             <x-receipt-indicator />
                                         @endif
+                                        @if ($transaction->is_reimbursable)
+                                            <x-reimburse-label />
+                                        @endif
                                         <x-ledger-leader />
                                         <p class="rupiah shrink-0 grow-0 text-sm {{ $isExpense ? 'text-error' : 'text-success' }}">
                                             {{ $isExpense ? '-' : '+' }}{{ $formatRupiah($transaction->amount) }}
                                         </p>
                                     </div>
                                     <p class="truncate text-xs text-neutral">
-                                        {{ $transaction->category->name }} &middot; {{ $transaction->transaction_date->translatedFormat('d M') }}
+                                        {{ $transaction->category->name }} &middot; {{ $transaction->transaction_date->translatedFormat('d M') }}@if ($transaction->project) &middot; {{ $transaction->project->name }}@endif
                                     </p>
                                 </div>
                             </button>

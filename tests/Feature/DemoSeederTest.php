@@ -6,9 +6,12 @@ use App\Models\AiFunctionLog;
 use App\Models\Budget;
 use App\Models\Category;
 use App\Models\ChatMessage;
+use App\Models\Project;
 use App\Models\RecurringTransaction;
+use App\Models\Reimbursement;
 use App\Models\Transaction;
 use App\Models\User;
+use App\ReimburseStatus;
 use App\Services\Insight\SpendingInsights;
 use App\TransactionSource;
 use App\TransactionType;
@@ -81,6 +84,39 @@ class DemoSeederTest extends TestCase
         $this->assertSame(1, User::query()->where('email', DemoSeeder::DEMO_EMAIL)->count());
         $this->assertSame($counts, $this->countsFor($demo));
         $this->assertSame(12, Category::query()->whereNull('user_id')->count());
+    }
+
+    public function test_creates_reimburse_projects_expenses_and_reimbursed_submission(): void
+    {
+        $this->travelTo('2026-11-20 10:00:00');
+
+        $this->seed(DemoSeeder::class);
+
+        $demo = User::query()->where('email', DemoSeeder::DEMO_EMAIL)->firstOrFail();
+        $this->assertSame('PT Cipta Solusi Digital', $demo->company_name);
+        $this->assertNotNull($demo->position);
+        $this->assertNotNull($demo->supervisor_name);
+
+        $this->assertSame(2, Project::query()->where('user_id', $demo->id)->count());
+
+        $reimbursable = Transaction::query()->where('user_id', $demo->id)->where('is_reimbursable', true)->with('reimbursement')->get();
+        $this->assertCount(5, $reimbursable);
+        $this->assertSame(2, $reimbursable->pluck('project_id')->unique()->count());
+        $this->assertSame(3, $reimbursable->filter(fn (Transaction $transaction) => $transaction->reimburseStatus() === ReimburseStatus::SudahDiganti)->count());
+        $this->assertSame(2, $reimbursable->filter(fn (Transaction $transaction) => $transaction->reimburseStatus() === ReimburseStatus::BelumDiajukan)->count());
+
+        $this->assertTrue(Transaction::query()->where('user_id', $demo->id)->where('type', TransactionType::Pemasukan)->whereNotNull('project_id')->where('description', 'like', 'Uang muka%')->exists());
+
+        $reimbursements = Reimbursement::query()->where('user_id', $demo->id)->orderBy('code')->get();
+        $this->assertSame(['RB-202610-001', 'RB-202610-002'], $reimbursements->pluck('code')->all());
+        $this->assertTrue($reimbursements[0]->isCancelled());
+        $this->assertSame(237_000, $reimbursements[0]->cancelled_snapshot['total']);
+
+        $reimbursed = $reimbursements[1];
+        $this->assertTrue($reimbursed->isReimbursed());
+        $incomes = $reimbursed->incomeTransactions()->get();
+        $this->assertCount(2, $incomes);
+        $this->assertSame(247_000, (int) $incomes->sum('amount'));
     }
 
     public function test_creates_two_recurring_rules_starting_next_month(): void
@@ -188,6 +224,8 @@ class DemoSeederTest extends TestCase
             'chat_messages' => ChatMessage::query()->where('user_id', $user->id)->count(),
             'ai_function_logs' => AiFunctionLog::query()->where('user_id', $user->id)->count(),
             'recurring_transactions' => RecurringTransaction::query()->where('user_id', $user->id)->count(),
+            'projects' => Project::query()->where('user_id', $user->id)->count(),
+            'reimbursements' => Reimbursement::query()->where('user_id', $user->id)->count(),
         ];
     }
 }

@@ -13,13 +13,16 @@
                 <div class="min-w-0 flex-1">
                     <div class="flex items-baseline gap-2">
                         <p class="truncate text-sm">{{ $trx['description'] ?: ($trx['category']['name'] ?? '-') }}</p>
+                        @if (! empty($trx['is_reimbursable']))
+                            <x-reimburse-label />
+                        @endif
                         <x-ledger-leader />
                         <p class="rupiah shrink-0 text-sm {{ $isExpense ? 'text-error' : 'text-success' }}">
                             {{ $isExpense ? '-' : '+' }}Rp{{ number_format($trx['amount'], 0, ',', '.') }}
                         </p>
                     </div>
                     <p class="truncate text-xs text-neutral">
-                        {{ $trx['category']['name'] ?? '-' }} &middot; {{ \Illuminate\Support\Carbon::parse($trx['transaction_date'])->translatedFormat('d M') }}
+                        {{ $trx['category']['name'] ?? '-' }} &middot; {{ \Illuminate\Support\Carbon::parse($trx['transaction_date'])->translatedFormat('d M') }}@if (! empty($trx['project']['name'])) &middot; {{ $trx['project']['name'] }}@endif
                     </p>
                 </div>
             </div>

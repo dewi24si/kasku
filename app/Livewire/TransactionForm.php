@@ -3,6 +3,7 @@
 namespace App\Livewire;
 
 use App\Models\Category;
+use App\Models\Project;
 use App\Models\Transaction;
 use App\Services\Budget\BudgetAlertChecker;
 use App\TransactionSource;
@@ -31,6 +32,10 @@ class TransactionForm extends Component
 
     public string $transactionDate = '';
 
+    public bool $isReimbursable = false;
+
+    public ?int $projectId = null;
+
     /**
      * @return array<string, mixed>
      */
@@ -48,6 +53,14 @@ class TransactionForm extends Component
             'amount' => ['required', 'integer', 'min:1', 'max:999999999999'],
             'description' => ['nullable', 'string', 'max:255'],
             'transactionDate' => ['required', 'date_format:Y-m-d'],
+            'isReimbursable' => ['boolean'],
+            'projectId' => [
+                'nullable',
+                'integer',
+                Rule::exists('projects', 'id')
+                    ->where('user_id', auth()->id())
+                    ->where(fn ($query) => $query->where('is_active', true)->orWhere('id', $this->currentProjectId())),
+            ],
         ];
     }
 
@@ -62,6 +75,8 @@ class TransactionForm extends Component
             'amount' => 'jumlah',
             'description' => 'deskripsi',
             'transactionDate' => 'tanggal',
+            'isReimbursable' => 'reimburse',
+            'projectId' => 'proyek',
         ];
     }
 
@@ -76,6 +91,52 @@ class TransactionForm extends Component
             ->where('type', $this->type)
             ->orderBy('name')
             ->get();
+    }
+
+    /**
+     * Proyek aktif untuk pilihan transaksi. Proyek arsip tetap muncul kalau sudah terpasang di transaksi yang sedang diubah.
+     *
+     * @return Collection<int, Project>
+     */
+    #[Computed]
+    public function projects(): Collection
+    {
+        return Project::query()
+            ->where('user_id', auth()->id())
+            ->where(fn ($query) => $query->where('is_active', true)->orWhere('id', $this->currentProjectId()))
+            ->orderBy('name')
+            ->get();
+    }
+
+    /**
+     * Alasan transaksi yang sedang diubah dikunci oleh pengajuan reimburse, atau null.
+     */
+    #[Computed]
+    public function reimburseLockReason(): ?string
+    {
+        if ($this->editingTransactionId === null) {
+            return null;
+        }
+
+        return Transaction::query()
+            ->where('user_id', auth()->id())
+            ->find($this->editingTransactionId)
+            ?->reimburseLockReason();
+    }
+
+    /**
+     * Proyek yang sudah terpasang di transaksi yang sedang diubah (boleh proyek arsip).
+     */
+    private function currentProjectId(): ?int
+    {
+        if ($this->editingTransactionId === null) {
+            return null;
+        }
+
+        return Transaction::query()
+            ->where('user_id', auth()->id())
+            ->whereKey($this->editingTransactionId)
+            ->value('project_id');
     }
 
     /**
@@ -115,6 +176,8 @@ class TransactionForm extends Component
             $this->amount = null;
             $this->description = '';
             $this->transactionDate = Carbon::today()->format('Y-m-d');
+            $this->isReimbursable = false;
+            $this->projectId = null;
         } else {
             $transaction = $this->findOwnedTransaction($transactionId);
             $this->authorize('update', $transaction);
@@ -125,9 +188,11 @@ class TransactionForm extends Component
             $this->amount = $transaction->amount;
             $this->description = $transaction->description ?? '';
             $this->transactionDate = $transaction->transaction_date->format('Y-m-d');
+            $this->isReimbursable = $transaction->is_reimbursable;
+            $this->projectId = $transaction->project_id;
         }
 
-        unset($this->categories, $this->receipt);
+        unset($this->categories, $this->receipt, $this->projects, $this->reimburseLockReason);
         $this->showForm = true;
         $this->dispatch('transaction-form-opened');
     }
@@ -136,6 +201,16 @@ class TransactionForm extends Component
     {
         $this->categoryId = null;
         unset($this->categories);
+    }
+
+    /**
+     * Pengeluaran yang diberi proyek otomatis untuk reimburse.
+     */
+    public function updatedProjectId(): void
+    {
+        if ($this->projectId !== null && $this->type === TransactionType::Pengeluaran->value) {
+            $this->isReimbursable = true;
+        }
     }
 
     public function close(): void
@@ -153,13 +228,24 @@ class TransactionForm extends Component
 
         $validated = $this->validate();
 
+        $isExpense = $validated['type'] === TransactionType::Pengeluaran->value;
+
         $attributes = [
             'type' => $validated['type'],
             'category_id' => $validated['categoryId'],
             'amount' => $validated['amount'],
             'description' => filled($validated['description']) ? $validated['description'] : null,
             'transaction_date' => $validated['transactionDate'],
+            'project_id' => $validated['projectId'] ?? null,
+            'is_reimbursable' => $isExpense && ($validated['isReimbursable'] || filled($validated['projectId'] ?? null)),
         ];
+
+        if ($transaction && ($lockReason = $transaction->reimburseLockReason()) && $transaction->changesLockedReimburseAttributes($attributes)) {
+            $this->addError('amount', $lockReason);
+            $this->dispatch('toast', message: $lockReason, type: 'error');
+
+            return;
+        }
 
         if ($transaction) {
             $transaction->update($attributes);
@@ -194,6 +280,12 @@ class TransactionForm extends Component
 
         $transaction = $this->findOwnedTransaction($this->editingTransactionId);
         $this->authorize('delete', $transaction);
+
+        if ($lockReason = $transaction->reimburseLockReason()) {
+            $this->dispatch('toast', message: $lockReason, type: 'error');
+
+            return;
+        }
 
         $transaction->delete();
 

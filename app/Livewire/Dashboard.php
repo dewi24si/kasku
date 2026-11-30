@@ -74,9 +74,23 @@ class Dashboard extends Component
     #[On('transaction-saved')]
     public function refreshData(): void
     {
-        unset($this->transactionsForPeriod, $this->summary, $this->recentTransactions, $this->expenseChart, $this->insights, $this->onboarding);
+        unset($this->pendingReimburse, $this->transactionsForPeriod, $this->summary, $this->recentTransactions, $this->expenseChart, $this->insights, $this->onboarding);
 
         $this->dispatch('charts-updated');
+    }
+
+    /**
+     * Total pengeluaran reimburse yang belum diajukan (semua periode). Null kalau tidak ada.
+     *
+     * @return array{total: int, count: int}|null
+     */
+    #[Computed]
+    public function pendingReimburse(): ?array
+    {
+        $query = Transaction::query()->where('user_id', auth()->id())->unsubmittedReimbursable();
+        $count = (clone $query)->count();
+
+        return $count === 0 ? null : ['total' => (int) $query->sum('amount'), 'count' => $count];
     }
 
     #[Computed]
@@ -97,7 +111,7 @@ class Dashboard extends Component
             ->where('user_id', auth()->id())
             ->whereYear('transaction_date', $year)
             ->whereMonth('transaction_date', $month)
-            ->with('category')
+            ->with(['category', 'project'])
             ->orderByDesc('transaction_date')
             ->orderByDesc('id')
             ->get();

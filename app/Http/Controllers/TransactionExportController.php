@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Category;
 use App\Models\Transaction;
+use App\Services\Export\TransactionWorkbook;
 use App\TransactionType;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Database\Eloquent\Builder;
@@ -100,6 +101,24 @@ class TransactionExportController extends Controller
         ])
             ->setPaper('a4')
             ->download($this->fileName($filters, 'pdf'));
+    }
+
+    /**
+     * Download the authenticated user's transactions as an Excel workbook (income and expenses on separate sheets).
+     */
+    public function excel(Request $request): StreamedResponse
+    {
+        $filters = $this->validatedFilters($request);
+        $transactions = $this->filteredQuery($request, $filters)
+            ->with('project')
+            ->reorder()
+            ->orderBy('transaction_date')
+            ->orderBy('id')
+            ->get();
+
+        return (new TransactionWorkbook($transactions, $this->filterLabels($request, $filters)))
+            ->build()
+            ->download('Kasku-Transaksi-'.($filters['period'] ?? Carbon::now()->format('Y-m')).'.xlsx');
     }
 
     /**

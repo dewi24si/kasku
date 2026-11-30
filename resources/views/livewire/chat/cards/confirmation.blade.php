@@ -27,6 +27,8 @@
                 'Tipe' => [$before['type'] ?? null, $after['type'] ?? null, $formatType, false],
                 'Deskripsi' => [$before['description'] ?? null, $after['description'] ?? null, fn (?string $text): string => filled($text) ? $text : '-', false],
                 'Tanggal' => [$before['transaction_date'] ?? null, $after['transaction_date'] ?? null, $formatDate, false],
+                'Proyek' => [$before['project']['name'] ?? null, $after['project']['name'] ?? null, fn (?string $name): string => filled($name) ? $name : 'Tanpa proyek', false],
+                'Reimburse' => [(int) ($before['is_reimbursable'] ?? false), (int) ($after['is_reimbursable'] ?? false), fn (int $flag): string => $flag ? 'Ya' : 'Tidak', false],
             ];
 
             foreach ($fieldChanges as $label => [$old, $new, $format, $isMoney]) {

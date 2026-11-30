@@ -14,14 +14,23 @@
                     </button>
                 </div>
 
+                @php $lockReason = $this->reimburseLockReason; @endphp
+
                 <form wire:submit="save" class="space-y-4">
+                    @if ($lockReason)
+                        <div class="flex items-start gap-2 rounded-field border border-warning/30 bg-warning/10 p-3 text-xs" role="status">
+                            <i data-lucide="lock-keyhole" class="mt-0.5 size-3.5 shrink-0 text-warning"></i>
+                            <span>{{ $lockReason }}</span>
+                        </div>
+                    @endif
+
                     <div class="grid grid-cols-2 gap-1 rounded-field border border-base-300 bg-base-200 p-1" role="radiogroup" aria-label="Tipe transaksi">
                         <label @class([
                             'btn btn-sm border-none shadow-none has-focus-visible:outline-2 has-focus-visible:outline-offset-1 has-focus-visible:outline-primary',
                             'bg-error text-error-content' => $type === 'pengeluaran',
                             'bg-transparent text-neutral' => $type !== 'pengeluaran',
                         ])>
-                            <input type="radio" wire:model.live="type" value="pengeluaran" class="sr-only">
+                            <input type="radio" wire:model.live="type" value="pengeluaran" class="sr-only" @disabled($lockReason)>
                             Pengeluaran
                         </label>
                         <label @class([
@@ -29,7 +38,7 @@
                             'bg-primary text-primary-content' => $type === 'pemasukan',
                             'bg-transparent text-neutral' => $type !== 'pemasukan',
                         ])>
-                            <input type="radio" wire:model.live="type" value="pemasukan" class="sr-only">
+                            <input type="radio" wire:model.live="type" value="pemasukan" class="sr-only" @disabled($lockReason)>
                             Pemasukan
                         </label>
                     </div>
@@ -38,7 +47,7 @@
                         <legend class="fieldset-legend">Jumlah (Rp)</legend>
                         <label class="input w-full">
                             <span class="rupiah text-neutral">Rp</span>
-                            <input type="number" wire:model="amount" min="1" inputmode="numeric" class="rupiah" placeholder="35000">
+                            <input type="number" wire:model="amount" min="1" inputmode="numeric" class="rupiah" placeholder="35000" @disabled($lockReason)>
                         </label>
                         @error('amount')
                             <p class="fieldset-label text-error">{{ $message }}</p>
@@ -73,6 +82,34 @@
                             <p class="fieldset-label text-error">{{ $message }}</p>
                         @enderror
                     </fieldset>
+
+                    <fieldset class="fieldset">
+                        <legend class="fieldset-legend">Proyek (opsional)</legend>
+                        <select wire:model.live="projectId" class="select w-full" @disabled($lockReason)>
+                            <option value="">Tanpa proyek</option>
+                            @foreach ($this->projects as $project)
+                                <option value="{{ $project->id }}">{{ $project->name }}{{ $project->is_active ? '' : ' (arsip)' }}</option>
+                            @endforeach
+                        </select>
+                        @if ($this->projects->isEmpty())
+                            <p class="fieldset-label text-neutral">Belum ada proyek. Tambahkan di <a href="{{ route('reimburse') }}" class="link link-primary">halaman Reimburse</a>.</p>
+                        @endif
+                        @error('projectId')
+                            <p class="fieldset-label text-error">{{ $message }}</p>
+                        @enderror
+                    </fieldset>
+
+                    @if ($type === 'pengeluaran')
+                        <label class="flex cursor-pointer items-start justify-between gap-3 rounded-field border border-base-300 p-3">
+                            <span>
+                                <span class="block text-sm font-medium">Untuk reimburse kantor</span>
+                                <span class="block text-xs text-neutral">
+                                    {{ $projectId ? 'Otomatis aktif karena pengeluaran ini diberi proyek.' : 'Pakai uang pribadi dulu, nanti diganti kantor.' }}
+                                </span>
+                            </span>
+                            <input type="checkbox" wire:model="isReimbursable" class="toggle toggle-primary" @disabled($lockReason || $projectId)>
+                        </label>
+                    @endif
 
                     @if ($receipt = $this->receipt)
                         @php
@@ -151,7 +188,7 @@
                     @endif
 
                     <div class="flex gap-2 border-t border-base-300 pt-4">
-                        @if ($editingTransactionId)
+                        @if ($editingTransactionId && ! $lockReason)
                             <button
                                 type="button"
                                 wire:click="delete"

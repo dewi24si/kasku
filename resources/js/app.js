@@ -1,4 +1,6 @@
 import {
+    Archive,
+    ArchiveArrowUp,
     ArrowDownRight,
     ArrowUpRight,
     Banknote,
@@ -18,6 +20,7 @@ import {
     Compass,
     createIcons,
     Download,
+    FileSpreadsheet,
     FileText,
     Gamepad2,
     Gift,
@@ -37,6 +40,7 @@ import {
     PiggyBank,
     Plus,
     Receipt,
+    ReceiptText,
     Repeat,
     RotateCcw,
     Search,
@@ -61,6 +65,8 @@ import {
 } from 'lucide';
 
 const icons = {
+    Archive,
+    ArchiveArrowUp,
     ArrowDownRight,
     ArrowUpRight,
     Banknote,
@@ -79,6 +85,7 @@ const icons = {
     Clock,
     Compass,
     Download,
+    FileSpreadsheet,
     FileText,
     Gamepad2,
     Gift,
@@ -98,6 +105,7 @@ const icons = {
     PiggyBank,
     Plus,
     Receipt,
+    ReceiptText,
     Repeat,
     RotateCcw,
     Search,

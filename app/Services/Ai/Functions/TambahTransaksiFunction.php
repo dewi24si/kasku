@@ -46,6 +46,8 @@ class TambahTransaksiFunction implements AiFunction
             'items.*.amount' => ['required', 'integer', 'min:1'],
             'items.*.description' => ['nullable', 'string', 'max:255'],
             'items.*.transaction_date' => ['bail', 'required', 'date_format:Y-m-d', $this->notInFutureRule()],
+            'items.*.reimbursable' => ['nullable', 'boolean'],
+            'items.*.project_id' => ['nullable', ...$this->activeProjectRule($user)],
             'items.*.receipt_items' => ['nullable', 'array', 'max:'.self::MAX_RECEIPT_ITEMS],
             'items.*.receipt_items.*.name' => ['required', 'string', 'max:100'],
             'items.*.receipt_items.*.quantity' => ['nullable', 'numeric', 'min:0', 'max:9999999'],
@@ -87,6 +89,8 @@ class TambahTransaksiFunction implements AiFunction
                     'source' => TransactionSource::Chat,
                     'chat_message_id' => $triggerMessage->id,
                     'receipt_path' => $receiptPath,
+                    'project_id' => $item['project_id'] ?? null,
+                    'is_reimbursable' => (bool) ($item['reimbursable'] ?? false),
                 ]);
 
                 // Barang hanya disimpan kalau pesannya benar-benar membawa foto struk, supaya AI tidak bisa
@@ -103,7 +107,7 @@ class TambahTransaksiFunction implements AiFunction
                 return $transaction;
             });
 
-            $transaction->load('category')->loadCount('items');
+            $transaction->load(['category', 'project'])->loadCount('items');
             $created->push($transaction);
 
             if ($transaction->type === TransactionType::Pengeluaran) {

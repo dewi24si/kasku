@@ -9,6 +9,7 @@ use App\Services\Ai\AiFunctionResult;
 use App\Services\Ai\Contracts\RequiresConfirmation;
 use App\Services\Ai\Functions\Concerns\FormatsTransactions;
 use App\Services\Ai\Functions\Concerns\ScopesToUser;
+use Closure;
 use Illuminate\Support\Facades\Gate;
 
 class HapusTransaksiFunction implements RequiresConfirmation
@@ -23,7 +24,18 @@ class HapusTransaksiFunction implements RequiresConfirmation
     public function rules(User $user, array $args): array
     {
         return [
-            'transaction_id' => ['required', ...$this->ownedTransactionRule($user)],
+            'transaction_id' => [
+                'bail',
+                'required',
+                ...$this->ownedTransactionRule($user),
+                function (string $attribute, mixed $value, Closure $fail) use ($user): void {
+                    $lockReason = Transaction::query()->where('user_id', $user->id)->find($value)?->reimburseLockReason();
+
+                    if ($lockReason !== null) {
+                        $fail($lockReason);
+                    }
+                },
+            ],
         ];
     }
 

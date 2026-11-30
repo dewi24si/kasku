@@ -41,7 +41,7 @@ class CariTransaksiFunction implements AiFunction
 
         $query = Transaction::query()
             ->where('user_id', $user->id)
-            ->with('category');
+            ->with(['category', 'project']);
 
         if (! empty($args['start_date'])) {
             $query->whereDate('transaction_date', '>=', $args['start_date']);

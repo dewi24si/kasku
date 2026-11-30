@@ -29,6 +29,12 @@ class Profile extends Component
 
     public string $password_confirmation = '';
 
+    public string $companyName = '';
+
+    public string $position = '';
+
+    public string $supervisorName = '';
+
     public bool $showCategoryForm = false;
 
     public string $categoryName = '';
@@ -43,6 +49,9 @@ class Profile extends Component
     {
         $this->name = auth()->user()->name;
         $this->email = auth()->user()->email;
+        $this->companyName = auth()->user()->company_name ?? '';
+        $this->position = auth()->user()->position ?? '';
+        $this->supervisorName = auth()->user()->supervisor_name ?? '';
     }
 
     public function updateProfile(): void
@@ -55,6 +64,30 @@ class Profile extends Component
         auth()->user()->update($validated);
 
         $this->dispatch('toast', message: 'Profil berhasil diperbarui.', type: 'success');
+    }
+
+    /**
+     * Data yang dicetak di kepala laporan reimburse.
+     */
+    public function updateReimburseProfile(): void
+    {
+        $validated = $this->validate([
+            'companyName' => ['nullable', 'string', 'max:100'],
+            'position' => ['nullable', 'string', 'max:100'],
+            'supervisorName' => ['nullable', 'string', 'max:100'],
+        ], [], [
+            'companyName' => 'nama perusahaan',
+            'position' => 'jabatan/divisi',
+            'supervisorName' => 'nama atasan',
+        ]);
+
+        auth()->user()->update([
+            'company_name' => filled($validated['companyName']) ? trim($validated['companyName']) : null,
+            'position' => filled($validated['position']) ? trim($validated['position']) : null,
+            'supervisor_name' => filled($validated['supervisorName']) ? trim($validated['supervisorName']) : null,
+        ]);
+
+        $this->dispatch('toast', message: 'Data reimburse disimpan.', type: 'success');
     }
 
     public function updatePassword(): void

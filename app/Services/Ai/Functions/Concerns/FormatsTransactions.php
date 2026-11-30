@@ -2,6 +2,7 @@
 
 namespace App\Services\Ai\Functions\Concerns;
 
+use App\Models\Project;
 use App\Models\Transaction;
 use App\Services\Format\Rupiah;
 
@@ -24,7 +25,17 @@ trait FormatsTransactions
             ],
             'description' => $transaction->description,
             'transaction_date' => $transaction->transaction_date->toDateString(),
+            'is_reimbursable' => $transaction->is_reimbursable,
+            'project' => $this->projectCard($transaction->project),
         ];
+    }
+
+    /**
+     * @return array{id: int, name: string}|null
+     */
+    protected function projectCard(?Project $project): ?array
+    {
+        return $project ? ['id' => $project->id, 'name' => $project->name] : null;
     }
 
     protected function formatRupiah(int $amount): string

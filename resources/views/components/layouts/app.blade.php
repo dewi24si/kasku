@@ -21,6 +21,7 @@
             ['route' => 'chat', 'label' => 'Chat', 'icon' => 'message-circle'],
             ['route' => 'dashboard', 'label' => 'Dashboard', 'icon' => 'layout-dashboard'],
             ['route' => 'riwayat', 'label' => 'Riwayat', 'icon' => 'history'],
+            ['route' => 'reimburse', 'label' => 'Reimburse', 'icon' => 'briefcase'],
             ['route' => 'budget', 'label' => 'Budget', 'icon' => 'piggy-bank'],
             ['route' => 'profil', 'label' => 'Profil', 'icon' => 'user-round'],
         ];
@@ -96,7 +97,7 @@
             </main>
 
             <nav class="dock z-30 border-t border-base-300 bg-base-100 lg:hidden" aria-label="Navigasi utama">
-                @foreach (collect($navigationItems)->reject(fn (array $item): bool => $item['route'] === 'riwayat') as $dockItem)
+                @foreach (collect($navigationItems)->reject(fn (array $item): bool => in_array($item['route'], ['riwayat', 'reimburse'], true)) as $dockItem)
                     <a
                         href="{{ route($dockItem['route']) }}"
                         @class([

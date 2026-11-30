@@ -91,7 +91,7 @@ class TransactionHistory extends Component
     {
         return Transaction::query()
             ->where('user_id', auth()->id())
-            ->with('category')
+            ->with(['category', 'project'])
             ->filter($this->filters())
             ->orderByDesc('transaction_date')
             ->orderByDesc('id')

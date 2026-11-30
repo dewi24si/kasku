@@ -137,6 +137,46 @@
             </form>
         </div>
     </div>
+
+    <div class="card border border-base-300 bg-base-100">
+        <div class="card-body gap-3">
+            <div>
+                <p class="flex items-center gap-2 text-sm font-semibold">
+                    <i data-lucide="briefcase" class="size-4"></i>
+                    Data Reimburse
+                </p>
+                <p class="mt-1 text-xs text-neutral">Dicetak di kepala laporan reimburse yang kamu serahkan ke kantor.</p>
+            </div>
+
+            <form wire:submit="updateReimburseProfile" class="space-y-3">
+                <fieldset class="fieldset">
+                    <legend class="fieldset-legend">Nama perusahaan</legend>
+                    <input type="text" wire:model="companyName" maxlength="100" class="input w-full" placeholder="PT Maju Bersama">
+                    @error('companyName')
+                        <p class="fieldset-label text-error">{{ $message }}</p>
+                    @enderror
+                </fieldset>
+
+                <fieldset class="fieldset">
+                    <legend class="fieldset-legend">Jabatan/divisi</legend>
+                    <input type="text" wire:model="position" maxlength="100" class="input w-full" placeholder="Staf IT">
+                    @error('position')
+                        <p class="fieldset-label text-error">{{ $message }}</p>
+                    @enderror
+                </fieldset>
+
+                <fieldset class="fieldset">
+                    <legend class="fieldset-legend">Nama atasan</legend>
+                    <input type="text" wire:model="supervisorName" maxlength="100" class="input w-full" placeholder="Budi Santoso">
+                    @error('supervisorName')
+                        <p class="fieldset-label text-error">{{ $message }}</p>
+                    @enderror
+                </fieldset>
+
+                <button type="submit" class="btn btn-primary btn-sm w-full">Simpan Data Reimburse</button>
+            </form>
+        </div>
+    </div>
     </div>
 
     <div class="card border border-base-300 bg-base-100">

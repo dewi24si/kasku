@@ -32,4 +32,25 @@ class TransactionFactory extends Factory
             'chat_message_id' => null,
         ];
     }
+
+    public function expense(): static
+    {
+        return $this->state(fn (array $attributes): array => ['type' => TransactionType::Pengeluaran]);
+    }
+
+    public function income(): static
+    {
+        return $this->state(fn (array $attributes): array => ['type' => TransactionType::Pemasukan]);
+    }
+
+    /**
+     * Pengeluaran yang ditandai untuk reimburse kantor.
+     */
+    public function reimbursable(): static
+    {
+        return $this->state(fn (array $attributes): array => [
+            'type' => TransactionType::Pengeluaran,
+            'is_reimbursable' => true,
+        ]);
+    }
 }
