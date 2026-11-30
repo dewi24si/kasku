@@ -8,6 +8,7 @@ use App\Models\Transaction;
 use App\Models\User;
 use Database\Seeders\DemoSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
 use Tests\TestCase;
 
@@ -130,6 +131,7 @@ class OnboardingChecklistTest extends TestCase
     public function test_demo_user_does_not_see_checklist(): void
     {
         $this->travelTo('2026-11-20 10:00:00');
+        Storage::fake('local');
         $this->seed(DemoSeeder::class);
 
         $demo = User::query()->where('email', DemoSeeder::DEMO_EMAIL)->firstOrFail();

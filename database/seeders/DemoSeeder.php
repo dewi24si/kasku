@@ -26,6 +26,7 @@ use Illuminate\Database\Seeder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Random\Engine\Mt19937;
@@ -36,7 +37,8 @@ use Random\Randomizer;
  *
  * Jalankan manual: php artisan db:seed --class=DemoSeeder (tidak dipanggil dari DatabaseSeeder).
  * Aman dijalankan berulang: data lama akun demo dihapus dulu, data pengguna lain tidak disentuh.
- * Periode data: awal bulan dua bulan lalu sampai hari ini (tiga bulan kalender).
+ * Periode data: awal bulan dua bulan lalu sampai kemarin (tiga bulan kalender), semua relatif terhadap hari ini.
+ * Foto struk contoh digambar sendiri dan disimpan di disk privat dengan awalan nama file demo-struk-.
  */
 class DemoSeeder extends Seeder
 {
@@ -48,6 +50,11 @@ class DemoSeeder extends Seeder
     private const RANDOM_SEED = 2026;
 
     private const ALERT_THRESHOLD = 80;
+
+    /**
+     * Awalan nama file foto struk contoh, supaya bisa dibersihkan saat seeder dijalankan ulang.
+     */
+    private const DEMO_RECEIPT_PREFIX = 'demo-struk-';
 
     private Randomizer $random;
 
@@ -72,6 +79,7 @@ class DemoSeeder extends Seeder
 
             $this->seedHistory($user, $today);
             $this->seedWeeklySpike($user, $today);
+            $this->seedTripPersonalExpenses($user, $today);
             $this->insertRows();
             $this->seedReimburse($user, $today);
             $this->seedBudgets($user, $today);
@@ -121,6 +129,7 @@ class DemoSeeder extends Seeder
         Budget::query()->where('user_id', $user->id)->delete();
         RecurringTransaction::query()->where('user_id', $user->id)->delete();
         Category::query()->where('user_id', $user->id)->delete();
+        $this->deleteDemoReceipts($user);
 
         if ($isGeneratedPassword) {
             $this->command?->warn('DEMO_PASSWORD kosong, password acak dibuat untuk '.self::DEMO_EMAIL.': '.$password);
@@ -131,8 +140,19 @@ class DemoSeeder extends Seeder
         return $user;
     }
 
+    private function deleteDemoReceipts(User $user): void
+    {
+        $disk = Storage::disk(Transaction::RECEIPT_DISK);
+        $demoReceipts = array_filter(
+            $disk->files("receipts/{$user->id}"),
+            fn (string $path): bool => str_starts_with(basename($path), self::DEMO_RECEIPT_PREFIX),
+        );
+
+        $disk->delete($demoReceipts);
+    }
+
     /**
-     * Transaksi harian sampai kemarin. Transaksi hari ini dibuat lewat percakapan chat di bawah.
+     * Transaksi harian sampai kemarin.
      */
     private function seedHistory(User $user, Carbon $today): void
     {
@@ -177,6 +197,9 @@ class DemoSeeder extends Seeder
                 if ($date->format('Y-m') === $middleMonth) {
                     $this->income($user, $date, 'Bonus', 'Hadiah juara lomba esai', 300_000, TransactionSource::Manual);
                 }
+                break;
+            case 25:
+                $this->income($user, $date, 'Gaji', 'Uang saku magang dari kantor', 1_000_000, TransactionSource::Manual);
                 break;
             case 26:
                 if ($date->month % 2 === 0) {
@@ -255,64 +278,162 @@ class DemoSeeder extends Seeder
 
     /**
      * Data reimburse kantor (sistem uang pegangan) bernuansa proyek instalasi sistem untuk klien TNI AU.
-     * SEMUA FIKTIF (repo publik): tidak memakai nama proyek, satuan/pangkalan, orang, atau kode proyek sungguhan.
+     * SEMUA FIKTIF (repo publik): tidak memakai nama satuan/pangkalan, orang, jabatan, atau kode proyek sungguhan.
+     * Semua tanggal relatif terhadap hari seeder dijalankan dan tidak pernah di masa depan.
      *
-     * - Command Center Lanud: bulan lalu ada uang muka + pengeluaran. Laporan pertama dibatalkan (konsumsi lupa
-     *   dimasukkan), laporan kedua selesai dengan sisa dibawa ke periode berikutnya. Bulan ini ada uang pegangan tahap 2
-     *   dan beberapa pengeluaran yang belum diajukan, jadi laporan berikutnya diawali baris sisa periode sebelumnya.
-     * - Pemeliharaan Ruang Server: satu laporan bulan lalu yang kekurangannya sudah diganti kantor, lalu proyeknya diarsipkan.
-     * - Integrasi CCTV Hanggar: pengeluaran bulan ini tanpa uang pegangan (SISA negatif), belum diajukan.
+     * - Pemeliharaan Ruang Server (diarsipkan): laporan lama, sisa uang pegangan dikembalikan ke kantor.
+     * - Command Center Lanud: laporan ±2 bulan lalu dibatalkan lalu diajukan ulang, selesai dengan sisa dibawa.
+     *   Beberapa hari terakhir ada uang pegangan baru dan perjalanan dinas 5 hari yang belum diajukan.
+     * - Integrasi CCTV Hanggar: pakai uang pribadi. Laporan ±1 bulan lalu kekurangannya diganti kantor, belanja
+     *   material terbaru belum diajukan (SISA negatif).
+     * - Upgrade Radio Komunikasi: laporan terbaru sudah diajukan dan belum diselesaikan (SISA positif kecil).
      */
     private function seedReimburse(User $user, Carbon $today): void
     {
         $commandCenter = $this->demoProject($user, 'Command Center Lanud', 'DEMO-AU-01');
         $cctv = $this->demoProject($user, 'Integrasi CCTV Hanggar', 'DEMO-AU-02');
         $serverRoom = $this->demoProject($user, 'Pemeliharaan Ruang Server', 'DEMO-AU-03');
+        $radio = $this->demoProject($user, 'Upgrade Radio Komunikasi', 'DEMO-AU-04');
 
-        $lastMonth = $today->copy()->subMonthNoOverflow()->startOfMonth();
-        $thisMonth = fn (int $daysAgo): Carbon => $today->copy()->subDays($daysAgo)->max($today->copy()->startOfMonth());
         $manager = app(ReimbursementManager::class);
+        $daysAgo = fn (int $days): Carbon => $today->copy()->subDays($days);
 
-        $advance = $this->officeTransaction($user, $commandCenter, 'Lainnya', TransactionType::Pemasukan, $lastMonth->copy()->addDays(2), 'Uang muka survei proyek Command Center Lanud', 1_000_000);
-        $surveyRide = $this->officeTransaction($user, $commandCenter, 'Transport', TransactionType::Pengeluaran, $lastMonth->copy()->addDays(3), 'Grab ke lokasi lanud untuk survei', 68_000);
-        $tollAndParking = $this->officeTransaction($user, $commandCenter, 'Transport', TransactionType::Pengeluaran, $lastMonth->copy()->addDays(3), 'Tol dan parkir kunjungan lapangan', 42_500);
-        $meeting = $this->officeTransaction($user, $commandCenter, 'Makan & Minum', TransactionType::Pengeluaran, $lastMonth->copy()->addDays(5), 'Konsumsi rapat koordinasi dengan pihak klien', 240_000, [
-            ['name' => 'Nasi kotak', 'quantity' => 12, 'unit_price' => 17_500, 'subtotal' => 210_000],
-            ['name' => 'Air mineral gelas (1 dus)', 'quantity' => 1, 'unit_price' => 30_000, 'subtotal' => 30_000],
-        ]);
+        $this->seedServerRoomReport($user, $serverRoom, $manager, $today->copy()->subMonthsNoOverflow(2)->startOfMonth());
+        $this->seedCommandCenterLastPeriod($user, $commandCenter, $manager, $today->copy()->subMonthsNoOverflow(2));
+        $this->seedCctvLastPeriod($user, $cctv, $manager, $daysAgo(38));
+        $this->seedRadioSubmission($user, $radio, $manager, $daysAgo(14));
 
-        // Laporan pertama dibatalkan karena konsumsi rapat lupa dimasukkan, lalu diajukan ulang lengkap dengan kode baru
-        // (kode lama tidak dipakai ulang). Sisa Rp649.500 dibawa ke laporan berikutnya.
-        $firstSubmission = $manager->submit($user, [$advance->id, $surveyRide->id, $tollAndParking->id], $lastMonth->copy()->addDays(8)->setTime(9, 0));
-        $manager->cancel($firstSubmission, $lastMonth->copy()->addDays(9)->setTime(8, 30));
+        foreach ([
+            [9, 'Belanja', 'Kabel LAN Cat6 100 m', 385_000, [['Kabel LAN Cat6 100 m', 1, 385_000]]],
+            [9, 'Belanja', 'Konektor RJ45 dan boot', 95_000, [['Konektor RJ45 isi 100', 1, 65_000], ['Boot RJ45 isi 50', 1, 30_000]]],
+            [8, 'Belanja', 'Cable tie dan klem kabel', 48_000, [['Cable tie 20 cm', 2, 15_000], ['Klem kabel 8 mm', 2, 9_000]]],
+            [8, 'Belanja', 'Bracket kamera dinding 6 unit', 330_000, [['Bracket kamera dinding', 6, 55_000]]],
+            [7, 'Belanja', 'Adaptor 12V 2A 6 unit', 270_000, [['Adaptor 12V 2A', 6, 45_000]]],
+            [7, 'Transport', 'Grab ke hanggar', 58_000, []],
+            [7, 'Transport', 'Parkir area hanggar', 10_000, null],
+            [6, 'Makan & Minum', 'Makan siang teknisi 3 orang', 135_000, null],
+        ] as [$days, $category, $description, $amount, $items]) {
+            $this->officeExpense($user, $cctv, $category, $daysAgo($days), $description, $amount, $items);
+        }
 
-        $commandCenterReport = $manager->submit($user, [$advance->id, $surveyRide->id, $tollAndParking->id, $meeting->id], $lastMonth->copy()->addDays(9)->setTime(9, 0));
-        $manager->settle($commandCenterReport, SettlementType::CarriedForward, $lastMonth->copy()->addDays(16)->setTime(10, 0));
+        $this->officeIncome($user, $commandCenter, $daysAgo(7), 'Uang pegangan perjalanan dinas Command Center Lanud', 5_000_000);
 
-        $printing = $this->officeTransaction($user, $serverRoom, 'Lainnya', TransactionType::Pengeluaran, $lastMonth->copy()->addDays(7), 'Print dan jilid dokumen BAST', 57_000, [
-            ['name' => 'Print dokumen A4', 'quantity' => 120, 'unit_price' => 300, 'subtotal' => 36_000],
-            ['name' => 'Jilid soft cover', 'quantity' => 3, 'unit_price' => 7_000, 'subtotal' => 21_000],
-        ]);
-        $serverRoomReport = $manager->submit($user, [$printing->id], $lastMonth->copy()->addDays(10)->setTime(9, 0));
-        $manager->settle($serverRoomReport, SettlementType::Reimbursed, $lastMonth->copy()->addDays(16)->setTime(10, 30));
+        foreach ([
+            [5, 'Transport', 'Taksi online ke bandara', 185_000, []],
+            [5, 'Transport', 'Kelebihan bagasi peralatan', 450_000, [['Kelebihan bagasi (kg)', 9, 50_000]]],
+            [5, 'Makan & Minum', 'Makan di bandara 2 orang', 128_000, [['Nasi ayam bakar', 2, 48_000], ['Teh manis', 2, 16_000]]],
+            [5, 'Transport', 'Rental mobil 4 hari', 1_400_000, [['Sewa mobil per hari', 4, 350_000]]],
+            [5, 'Transport', 'Bensin mobil rental', 300_000, []],
+            [4, 'Makan & Minum', 'Makan siang 4 orang', 312_000, [['Paket nasi ikan bakar', 4, 63_000], ['Es jeruk', 4, 15_000]]],
+            [4, 'Makan & Minum', 'Makan malam 4 orang', 368_000, null],
+            [4, 'Transport', 'Parkir lokasi', 20_000, null],
+            [3, 'Makan & Minum', 'Kopi dan makan 2 orang', 96_000, [['Kopi susu', 2, 22_000], ['Roti bakar', 2, 26_000]]],
+            [3, 'Lainnya', 'Fotokopi dokumen', 42_500, [['Fotokopi A4', 150, 250], ['Map plastik', 1, 5_000]]],
+            [3, 'Lainnya', 'Laundry hotel', 165_000, []],
+            [2, 'Transport', 'Bensin mobil rental', 250_000, []],
+            [1, 'Transport', 'Biaya keterlambatan mobil rental', 175_000, null],
+            [1, 'Makan & Minum', 'Kopi bandara', 58_000, [['Americano', 2, 29_000]]],
+            [1, 'Transport', 'Taksi online bandara ke rumah', 192_000, []],
+            [1, 'Transport', 'Tol bandara ke rumah', 60_500, null],
+        ] as [$days, $category, $description, $amount, $items]) {
+            $this->officeExpense($user, $commandCenter, $category, $daysAgo($days), $description, $amount, $items);
+        }
+    }
 
-        // Pekerjaan ruang server sudah selesai, jadi proyeknya diarsipkan (tetap tampil di laporan lama).
-        $serverRoom->update(['is_active' => false]);
+    /**
+     * Uang pegangan Rp1.500.000, belanja Rp711.000, sisa Rp789.000 dikembalikan ke kantor. Proyeknya lalu diarsipkan.
+     */
+    private function seedServerRoomReport(User $user, Project $project, ReimbursementManager $manager, Carbon $start): void
+    {
+        $ids = [$this->officeIncome($user, $project, $start, 'Uang pegangan pemeliharaan ruang server', 1_500_000)->id];
 
-        $this->officeTransaction($user, $commandCenter, 'Lainnya', TransactionType::Pemasukan, $thisMonth(9), 'Uang pegangan tahap 2 proyek Command Center Lanud', 2_000_000);
-        $this->officeTransaction($user, $commandCenter, 'Makan & Minum', TransactionType::Pengeluaran, $thisMonth(5), 'Konsumsi rapat koordinasi tahap 2', 180_000, [
-            ['name' => 'Nasi kotak', 'quantity' => 8, 'unit_price' => 20_000, 'subtotal' => 160_000],
-            ['name' => 'Kopi dan teh', 'quantity' => 1, 'unit_price' => 20_000, 'subtotal' => 20_000],
-        ]);
-        $this->officeTransaction($user, $commandCenter, 'Transport', TransactionType::Pengeluaran, $thisMonth(3), 'Taksi ke lanud untuk instalasi tahap 1', 72_000);
-        $this->officeTransaction($user, $commandCenter, 'Transport', TransactionType::Pengeluaran, $thisMonth(2), 'Tol dan parkir kunjungan lapangan', 38_000);
+        foreach ([
+            [1, 'Belanja', 'Kuas antistatis dan blower debu', 135_000, [['Kuas antistatis', 3, 25_000], ['Blower debu', 1, 60_000]]],
+            [2, 'Belanja', 'Thermal paste dan cable tie', 98_000, [['Thermal paste 4 g', 2, 39_000], ['Cable tie 15 cm', 1, 20_000]]],
+            [2, 'Transport', 'Taksi online ke lokasi', 76_000, null],
+            [3, 'Belanja', 'Pita label printer 2 roll', 180_000, [['Pita label 12 mm', 2, 90_000]]],
+            [4, 'Makan & Minum', 'Makan siang teknisi 3 orang', 165_000, null],
+            [5, 'Lainnya', 'Print dan jilid dokumen BAST', 57_000, [['Print dokumen A4', 120, 300], ['Jilid soft cover', 3, 7_000]]],
+        ] as [$days, $category, $description, $amount, $items]) {
+            $ids[] = $this->officeExpense($user, $project, $category, $start->copy()->addDays($days), $description, $amount, $items)->id;
+        }
 
-        $this->officeTransaction($user, $cctv, 'Belanja', TransactionType::Pengeluaran, $thisMonth(8), 'Kabel LAN, konektor RJ45, dan cable tie', 270_000, [
-            ['name' => 'Kabel LAN Cat6 50 m', 'quantity' => 1, 'unit_price' => 175_000, 'subtotal' => 175_000],
-            ['name' => 'Konektor RJ45 isi 50', 'quantity' => 1, 'unit_price' => 65_000, 'subtotal' => 65_000],
-            ['name' => 'Cable tie 20 cm', 'quantity' => 2, 'unit_price' => 15_000, 'subtotal' => 30_000],
-        ]);
-        $this->officeTransaction($user, $cctv, 'Transport', TransactionType::Pengeluaran, $thisMonth(7), 'Bensin perjalanan dinas ke hanggar', 150_000);
+        $report = $manager->submit($user, $ids, $start->copy()->addDays(7)->setTime(9, 0));
+        $manager->settle($report, SettlementType::Returned, $start->copy()->addDays(12)->setTime(10, 0));
+
+        $project->update(['is_active' => false]);
+    }
+
+    /**
+     * Uang pegangan Rp3.000.000 dan 10 pengeluaran (Rp2.414.500). Laporan pertama dibatalkan karena beberapa struk
+     * lupa dimasukkan (kodenya tetap terpakai), lalu diajukan ulang lengkap. Sisa Rp585.500 dibawa ke periode berikutnya.
+     */
+    private function seedCommandCenterLastPeriod(User $user, Project $project, ReimbursementManager $manager, Carbon $start): void
+    {
+        $ids = [$this->officeIncome($user, $project, $start, 'Uang pegangan proyek Command Center Lanud', 3_000_000)->id];
+
+        foreach ([
+            [1, 'Transport', 'Tol menuju lokasi survei', 48_000, null],
+            [1, 'Transport', 'Taksi online ke lokasi survei', 87_000, []],
+            [2, 'Makan & Minum', 'Konsumsi rapat koordinasi dengan pihak klien', 420_000, [['Nasi kotak', 20, 18_000], ['Air mineral gelas (1 dus)', 2, 30_000]]],
+            [2, 'Lainnya', 'Print dan jilid dokumen desain', 96_500, [['Print dokumen A3', 45, 1_500], ['Jilid hard cover', 2, 14_500]]],
+            [3, 'Belanja', 'Switch 8 port untuk ruang kontrol', 385_000, [['Switch 8 port gigabit', 1, 385_000]]],
+            [3, 'Belanja', 'Kabel HDMI 10 m dan konverter', 265_000, [['Kabel HDMI 10 m', 1, 165_000], ['Konverter HDMI ke VGA', 1, 100_000]]],
+            [4, 'Transport', 'Bensin kendaraan operasional', 200_000, null],
+            [4, 'Transport', 'Parkir lokasi', 15_000, null],
+            [5, 'Makan & Minum', 'Makan siang tim 4 orang', 248_000, [['Paket nasi ayam', 4, 52_000], ['Es teh', 4, 10_000]]],
+            [6, 'Lainnya', 'Sewa proyektor dan layar 2 hari', 650_000, [['Sewa proyektor per hari', 2, 250_000], ['Sewa layar per hari', 2, 75_000]]],
+        ] as [$days, $category, $description, $amount, $items]) {
+            $ids[] = $this->officeExpense($user, $project, $category, $start->copy()->addDays($days), $description, $amount, $items)->id;
+        }
+
+        $firstSubmission = $manager->submit($user, array_slice($ids, 0, 7), $start->copy()->addDays(7)->setTime(9, 0));
+        $manager->cancel($firstSubmission, $start->copy()->addDays(8)->setTime(8, 30));
+
+        $report = $manager->submit($user, $ids, $start->copy()->addDays(8)->setTime(9, 0));
+        $manager->settle($report, SettlementType::CarriedForward, $start->copy()->addDays(14)->setTime(10, 0));
+    }
+
+    /**
+     * Tanpa uang pegangan: belanja Rp785.000 dari uang pribadi, kekurangannya diganti kantor.
+     */
+    private function seedCctvLastPeriod(User $user, Project $project, ReimbursementManager $manager, Carbon $start): void
+    {
+        $ids = [];
+
+        foreach ([
+            [0, 'Belanja', 'Kabel coaxial dan konektor BNC', 345_000, [['Kabel coaxial RG6 50 m', 1, 255_000], ['Konektor BNC', 12, 7_500]]],
+            [1, 'Transport', 'Grab ke hanggar', 54_000, []],
+            [1, 'Belanja', 'Power supply kamera 12V 4 unit', 280_000, [['Power supply 12V 5A', 4, 70_000]]],
+            [2, 'Makan & Minum', 'Makan siang teknisi 2 orang', 96_000, null],
+            [3, 'Transport', 'Parkir area hanggar', 10_000, null],
+        ] as [$days, $category, $description, $amount, $items]) {
+            $ids[] = $this->officeExpense($user, $project, $category, $start->copy()->addDays($days), $description, $amount, $items)->id;
+        }
+
+        $report = $manager->submit($user, $ids, $start->copy()->addDays(5)->setTime(9, 0));
+        $manager->settle($report, SettlementType::Reimbursed, $start->copy()->addDays(10)->setTime(10, 0));
+    }
+
+    /**
+     * Uang pegangan Rp2.000.000 dan 6 pengeluaran (Rp1.786.000). Sudah diajukan, belum diselesaikan, sisa Rp214.000.
+     */
+    private function seedRadioSubmission(User $user, Project $project, ReimbursementManager $manager, Carbon $start): void
+    {
+        $ids = [$this->officeIncome($user, $project, $start, 'Uang pegangan upgrade radio komunikasi', 2_000_000)->id];
+
+        foreach ([
+            [1, 'Belanja', 'Kabel antena coaxial RG-58 20 m', 420_000, [['Kabel RG-58 per meter', 20, 21_000]]],
+            [1, 'Belanja', 'Konektor N-type dan SMA', 185_000, [['Konektor N-type', 4, 27_500], ['Konektor SMA', 5, 15_000]]],
+            [2, 'Transport', 'Taksi online ke lokasi', 92_000, []],
+            [2, 'Makan & Minum', 'Makan siang tim 3 orang', 174_000, [['Paket nasi rendang', 3, 48_000], ['Es teh', 3, 10_000]]],
+            [3, 'Lainnya', 'Sewa tangga dan alat panjat 2 hari', 350_000, null],
+            [4, 'Belanja', 'Arrester petir antena', 565_000, [['Arrester petir coaxial', 1, 565_000]]],
+        ] as [$days, $category, $description, $amount, $items]) {
+            $ids[] = $this->officeExpense($user, $project, $category, $start->copy()->addDays($days), $description, $amount, $items)->id;
+        }
+
+        $manager->submit($user, $ids, $start->copy()->addDays(6)->setTime(9, 0));
     }
 
     private function demoProject(User $user, string $name, string $code): Project
@@ -320,30 +441,105 @@ class DemoSeeder extends Seeder
         return Project::query()->create(['user_id' => $user->id, 'name' => $name, 'client' => 'TNI AU (contoh)', 'code' => $code]);
     }
 
-    /**
-     * @param  list<array{name: string, quantity: int, unit_price: int, subtotal: int}>  $receiptItems  rincian barang tanpa foto struk
-     */
-    private function officeTransaction(User $user, Project $project, string $categoryName, TransactionType $type, Carbon $date, string $description, int $amount, array $receiptItems = []): Transaction
+    private function officeIncome(User $user, Project $project, Carbon $date, string $description, int $amount): Transaction
     {
-        $categories = $type === TransactionType::Pemasukan ? $this->incomeCategories : $this->expenseCategories;
-
-        $transaction = Transaction::query()->create([
+        return Transaction::query()->create([
             'user_id' => $user->id,
-            'category_id' => $categories->get($categoryName)->id,
-            'type' => $type,
+            'category_id' => $this->incomeCategories->get('Lainnya')->id,
+            'type' => TransactionType::Pemasukan,
             'amount' => $amount,
             'description' => $description,
             'transaction_date' => $date->toDateString(),
             'source' => TransactionSource::Manual,
             'project_id' => $project->id,
-            'is_reimbursable' => $type === TransactionType::Pengeluaran,
+        ]);
+    }
+
+    /**
+     * Pengeluaran proyek (otomatis reimburse). $receiptItems berisi [nama, qty, harga satuan]:
+     * - array berisi barang: ada foto struk contoh plus rincian barang;
+     * - array kosong: ada foto struk contoh tanpa rincian (misalnya e-receipt taksi);
+     * - null: tanpa struk, jadi muncul tanda "( no struk )" di laporan.
+     *
+     * @param  list<array{0: string, 1: int, 2: int}>|null  $receiptItems
+     */
+    private function officeExpense(User $user, Project $project, string $categoryName, Carbon $date, string $description, int $amount, ?array $receiptItems): Transaction
+    {
+        $transaction = Transaction::query()->create([
+            'user_id' => $user->id,
+            'category_id' => $this->expenseCategories->get($categoryName)->id,
+            'type' => TransactionType::Pengeluaran,
+            'amount' => $amount,
+            'description' => $description,
+            'transaction_date' => $date->toDateString(),
+            'source' => TransactionSource::Manual,
+            'project_id' => $project->id,
+            'is_reimbursable' => true,
         ]);
 
-        if ($receiptItems !== []) {
-            $transaction->items()->createMany($receiptItems);
+        if ($receiptItems === null) {
+            return $transaction;
         }
 
+        $items = array_map(fn (array $item): array => [
+            'name' => $item[0],
+            'quantity' => $item[1],
+            'unit_price' => $item[2],
+            'subtotal' => $item[1] * $item[2],
+        ], $receiptItems);
+
+        if ($items !== []) {
+            $transaction->items()->createMany($items);
+        }
+
+        $transaction->update(['receipt_path' => $this->storeDemoReceipt($user, $transaction, $items)]);
+
         return $transaction;
+    }
+
+    /**
+     * Foto struk contoh yang digambar sendiri (bukan struk sungguhan), disimpan di disk privat seperti foto struk asli.
+     *
+     * @param  list<array{name: string, quantity: int, unit_price: int, subtotal: int}>  $items
+     */
+    private function storeDemoReceipt(User $user, Transaction $transaction, array $items): ?string
+    {
+        if (! function_exists('imagecreatetruecolor')) {
+            return null;
+        }
+
+        $lines = ['STRUK CONTOH (FIKTIF)', str_repeat('-', 40), mb_strimwidth($transaction->description, 0, 40), $transaction->transaction_date->format('d-m-Y'), str_repeat('-', 40)];
+
+        foreach ($items as $item) {
+            $lines[] = mb_strimwidth($item['name'], 0, 40);
+            $lines[] = str_pad("  {$item['quantity']} x ".number_format($item['unit_price'], 0, ',', '.'), 26).str_pad(number_format($item['subtotal'], 0, ',', '.'), 14, ' ', STR_PAD_LEFT);
+        }
+
+        if ($items !== []) {
+            $lines[] = str_repeat('-', 40);
+        }
+
+        $lines[] = str_pad('TOTAL', 26).str_pad(number_format($transaction->amount, 0, ',', '.'), 14, ' ', STR_PAD_LEFT);
+        $lines[] = '';
+        $lines[] = 'Terima kasih';
+
+        $image = imagecreatetruecolor(360, 40 + count($lines) * 18);
+        imagefill($image, 0, 0, imagecolorallocate($image, 252, 251, 247));
+        $ink = imagecolorallocate($image, 30, 30, 30);
+
+        foreach ($lines as $index => $line) {
+            imagestring($image, 3, 20, 20 + $index * 18, $line, $ink);
+        }
+
+        ob_start();
+        imagejpeg($image, null, 80);
+        $jpeg = (string) ob_get_clean();
+        imagedestroy($image);
+
+        $path = "receipts/{$user->id}/".self::DEMO_RECEIPT_PREFIX."{$transaction->id}.jpg";
+        Storage::disk(Transaction::RECEIPT_DISK)->put($path, $jpeg);
+
+        return $path;
     }
 
     /**
@@ -409,29 +605,80 @@ class DemoSeeder extends Seeder
     }
 
     /**
-     * Percakapan chat hari ini. Kartunya dibuat oleh fungsi AI yang asli (tanpa memanggil API),
-     * jadi bentuknya sama persis dengan hasil chat sungguhan.
+     * Pengeluaran pribadi (tanpa proyek, bukan reimburse) di hari-hari perjalanan dinas, supaya terlihat bahwa
+     * pengeluaran proyek terpisah dari keuangan pribadi. Dua lagi dicatat lewat chat dengan kata "pribadi".
+     */
+    private function seedTripPersonalExpenses(User $user, Carbon $today): void
+    {
+        $this->expense($user, $today->copy()->subDays(5), 'Makan & Minum', 'Roti dan kopi sebelum boarding', 38_000, TransactionSource::Manual);
+        $this->expense($user, $today->copy()->subDays(3), 'Makan & Minum', 'Camilan dan minuman di hotel', 42_000, TransactionSource::Manual);
+        $this->expense($user, $today->copy()->subDays(2), 'Belanja', 'Oleh-oleh keripik dan dodol', 185_000, TransactionSource::Manual);
+        $this->expense($user, $today->copy()->subDays(2), 'Belanja', 'Kaos oleh-oleh', 120_000, TransactionSource::Manual);
+        $this->expense($user, $today->copy()->subDays(1), 'Kesehatan', 'Obat masuk angin', 18_000, TransactionSource::Manual);
+    }
+
+    /**
+     * Riwayat chat contoh. Kartunya dibuat oleh fungsi AI yang asli (tanpa memanggil API), jadi bentuknya sama persis
+     * dengan hasil chat sungguhan. Semua pesan bertanggal sebelum hari ini supaya tidak mengurangi kuota chat harian.
      */
     private function seedChatConversation(User $user, Carbon $today): void
     {
-        $this->askAssistant($user, 'catat makan siang nasi padang 25rb sama es teh 5rb', app(TambahTransaksiFunction::class), [
+        $commandCenter = Project::query()->where('user_id', $user->id)->where('code', 'DEMO-AU-01')->firstOrFail();
+        $projectMode = ['type' => 'project_mode', 'project_id' => $commandCenter->id, 'project_name' => $commandCenter->name];
+        $tambah = app(TambahTransaksiFunction::class);
+        $tripStart = $today->copy()->subDays(5);
+        $yesterday = $today->copy()->subDay();
+        $item = fn (string $categoryName, int $amount, string $description, Carbon $date, array $extra = []): array => [
+            'type' => 'pengeluaran',
+            'category_id' => $this->expenseCategories[$categoryName]->id,
+            'amount' => $amount,
+            'description' => $description,
+            'transaction_date' => $date->toDateString(),
+            ...$extra,
+        ];
+
+        $this->askAssistant($user, 'tol ke bandara 60.500', $tambah, [
+            'items' => [$item('Transport', 60_500, 'Tol rumah ke bandara', $tripStart)],
+        ], $tripStart->copy()->setTime(5, 40), $projectMode);
+
+        $this->askAssistant($user, 'jajan bakso 30rb sama beli pulsa 50rb, itu pribadi ya', $tambah, [
             'items' => [
-                ['type' => 'pengeluaran', 'category_id' => $this->expenseCategories['Makan & Minum']->id, 'amount' => 25_000, 'description' => 'Nasi padang', 'transaction_date' => $today->toDateString()],
-                ['type' => 'pengeluaran', 'category_id' => $this->expenseCategories['Makan & Minum']->id, 'amount' => 5_000, 'description' => 'Es teh', 'transaction_date' => $today->toDateString()],
+                $item('Makan & Minum', 30_000, 'Bakso urat dekat hotel', $today->copy()->subDays(3), ['pribadi' => true]),
+                $item('Tagihan', 50_000, 'Pulsa dan paket data', $today->copy()->subDays(3), ['pribadi' => true]),
             ],
-        ]);
+        ], $today->copy()->subDays(3)->setTime(20, 15), $projectMode);
 
-        $this->askAssistant($user, 'ringkasan bulan ini dong', app(RingkasanFunction::class), ['period' => $today->format('Y-m')]);
+        $this->askAssistant($user, 'beli baterai AA 32rb buat remote proyektor', $tambah, [
+            'items' => [$item('Belanja', 32_000, 'Baterai AA', $yesterday)],
+        ], $yesterday->copy()->setTime(9, 10));
 
-        $this->askAssistant($user, 'cek budget bulan ini', app(CekBudgetFunction::class), ['period' => $today->format('Y-m')]);
+        $this->askAssistant($user, 'catat makan siang nasi padang 25rb sama es teh 5rb', $tambah, [
+            'items' => [
+                $item('Makan & Minum', 25_000, 'Nasi padang', $yesterday),
+                $item('Makan & Minum', 5_000, 'Es teh', $yesterday),
+            ],
+        ], $yesterday->copy()->setTime(12, 30));
+
+        $this->askAssistant($user, 'ringkasan bulan ini dong', app(RingkasanFunction::class), ['period' => $today->format('Y-m')], $yesterday->copy()->setTime(20, 0));
+
+        $this->askAssistant($user, 'cek budget bulan ini', app(CekBudgetFunction::class), ['period' => $today->format('Y-m')], $yesterday->copy()->setTime(20, 5));
     }
 
     /**
      * @param  array<string, mixed>  $arguments
+     * @param  array<string, mixed>|null  $attachment  lampiran pesan user, misalnya mode proyek
      */
-    private function askAssistant(User $user, string $question, AiFunction $function, array $arguments): void
+    private function askAssistant(User $user, string $question, AiFunction $function, array $arguments, Carbon $sentAt, ?array $attachment = null): void
     {
-        $userMessage = ChatMessage::query()->create(['user_id' => $user->id, 'role' => ChatRole::User, 'content' => $question]);
+        $userMessage = (new ChatMessage)->forceFill([
+            'user_id' => $user->id,
+            'role' => ChatRole::User,
+            'content' => $question,
+            'attachment' => $attachment,
+            'created_at' => $sentAt,
+            'updated_at' => $sentAt,
+        ]);
+        $userMessage->save();
 
         $validated = Validator::make($arguments, $function->rules($user, $arguments))->validate();
         $result = $function->execute($user, $validated, $userMessage);
@@ -445,12 +692,15 @@ class DemoSeeder extends Seeder
             'status' => $result->success ? AiFunctionStatus::Success : AiFunctionStatus::Failed,
         ]);
 
-        ChatMessage::query()->create([
+        $repliedAt = $sentAt->copy()->addSeconds(4);
+        (new ChatMessage)->forceFill([
             'user_id' => $user->id,
             'role' => ChatRole::Assistant,
             'content' => $result->message,
             'attachment' => $result->attachment,
-        ]);
+            'created_at' => $repliedAt,
+            'updated_at' => $repliedAt,
+        ])->save();
     }
 
     private function expense(User $user, Carbon $date, string $categoryName, string $description, int $amount, ?TransactionSource $source = null): void
