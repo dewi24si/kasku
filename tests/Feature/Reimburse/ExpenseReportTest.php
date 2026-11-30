@@ -336,10 +336,12 @@ class ExpenseReportTest extends TestCase
         $this->assertSame('=E10-D10', $sheet->getCell('E11')->getValue());
         $this->assertEquals(1_070_092, $sheet->getCell('E11')->getCalculatedValue());
 
-        $this->assertSame('Diajukan oleh', $sheet->getCell('B14')->getValue());
-        $this->assertSame('Disetujui oleh', $sheet->getCell('D14')->getValue());
-        $this->assertSame('Pengguna Contoh', $sheet->getCell('B18')->getValue());
-        $this->assertSame('Bapak Pembimbing', $sheet->getCell('D18')->getValue());
+        $this->assertSame(11, $sheet->getHighestDataRow(), 'Sheet harus berakhir di baris SISA.');
+        $this->assertSame('E', $sheet->getHighestDataColumn());
+        $values = array_filter(array_merge(...$sheet->toArray(null, false, false)), fn ($value) => is_string($value));
+        foreach (['Diajukan oleh', 'Disetujui oleh', 'Pengguna Contoh', 'Bapak Pembimbing', 'Staf IT (Magang)'] as $signatureText) {
+            $this->assertNotContains($signatureText, $values);
+        }
 
         foreach (['A' => 6, 'B' => 51, 'C' => 11, 'D' => 14, 'E' => 14] as $column => $width) {
             $this->assertEquals($width, $sheet->getColumnDimension($column)->getWidth(), $column);

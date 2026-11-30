@@ -37,11 +37,6 @@
         .nowrap { white-space: nowrap; }
         .terbilang { margin-top: 8px; padding: 8px 10px; border: 1px dashed #c9c6bd; border-radius: 6px; }
         .shortfall { color: #c0352b; }
-        .signatures { width: 100%; margin-top: 32px; page-break-inside: avoid; }
-        .signatures td { width: 50%; text-align: center; vertical-align: top; padding: 0 20px; }
-        .signature-space { height: 60px; }
-        .signature-line { border-top: 1px solid #16181d; padding-top: 4px; font-weight: bold; }
-        .signature-blank { border-top: 1px solid #16181d; height: 14px; }
         .attachment { page-break-before: always; }
         .attachment .photo { text-align: center; margin: 10px 0; }
         .attachment .photo img { max-width: 100%; max-height: 520px; border: 1px solid #e4e2db; }
@@ -126,32 +121,8 @@
                 <em>{{ \App\Services\Format\Terbilang::convert(abs($section['balance'])) }} rupiah</em>
             </div>
 
-            @if ($loop->last)
-                @if (filled($reimbursement->note))
-                    <p class="muted" style="margin-top: 10px;">Catatan: {{ $reimbursement->note }}</p>
-                @endif
-
-                <table class="signatures">
-                    <tr>
-                        <td>
-                            <div class="muted">Diajukan oleh</div>
-                            <div class="signature-space"></div>
-                            <div class="signature-line">{{ $user->name }}</div>
-                            @if ($user->position)
-                                <div class="muted">{{ $user->position }}</div>
-                            @endif
-                        </td>
-                        <td>
-                            <div class="muted">Disetujui oleh</div>
-                            <div class="signature-space"></div>
-                            @if (filled($user->supervisor_name))
-                                <div class="signature-line">{{ $user->supervisor_name }}</div>
-                            @else
-                                <div class="signature-blank"></div>
-                            @endif
-                        </td>
-                    </tr>
-                </table>
+            @if ($loop->last && filled($reimbursement->note))
+                <p class="muted" style="margin-top: 10px;">Catatan: {{ $reimbursement->note }}</p>
             @endif
         </div>
     @endforeach

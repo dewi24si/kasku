@@ -2,7 +2,6 @@
 
 namespace App\Services\Export;
 
-use App\Models\User;
 use App\Services\Reimburse\ReimbursementReport;
 use Illuminate\Support\Carbon;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
@@ -13,7 +12,8 @@ use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 
 /**
  * Excel satu pengajuan dalam format "EXPENSE" kantor (uang pegangan): satu sheet per proyek berisi
- * NO. | URAIAN | TANGGAL | DEBET | KREDIT, baris TOTAL dan SISA (rumus), lalu kolom tanda tangan.
+ * NO. | URAIAN | TANGGAL | DEBET | KREDIT, baris TOTAL dan SISA (rumus).
+ * Sheet berakhir di baris SISA, tanpa kolom tanda tangan, sama seperti format kantor.
  */
 final class ExpenseWorkbook
 {
@@ -34,7 +34,6 @@ final class ExpenseWorkbook
 
     public function __construct(
         private ReimbursementReport $report,
-        private User $user,
     ) {}
 
     public function build(): Workbook
@@ -149,35 +148,11 @@ final class ExpenseWorkbook
         $sheet->getStyle('A'.self::HEADER_ROW.":E{$balanceRow}")->getBorders()->getAllBorders()->setBorderStyle(Border::BORDER_THIN);
         $sheet->getStyle('B'.self::FIRST_DATA_ROW.":B{$lastDataRow}")->getAlignment()->setWrapText(true);
 
-        $this->writeSignatures($sheet, $balanceRow + 3);
-
         foreach (self::COLUMN_WIDTHS as $column => $width) {
             $sheet->getColumnDimension($column)->setWidth($width);
         }
 
         $sheet->setSelectedCell('A1');
-    }
-
-    private function writeSignatures(Worksheet $sheet, int $row): void
-    {
-        $nameRow = $row + 4;
-
-        $this->text($sheet, "B{$row}", 'Diajukan oleh');
-        $sheet->mergeCells("D{$row}:E{$row}");
-        $this->text($sheet, "D{$row}", 'Disetujui oleh');
-
-        $this->text($sheet, "B{$nameRow}", $this->user->name);
-        $sheet->mergeCells("D{$nameRow}:E{$nameRow}");
-        $this->text($sheet, "D{$nameRow}", filled($this->user->supervisor_name) ? $this->user->supervisor_name : '');
-        $sheet->getStyle("B{$nameRow}:E{$nameRow}")->getFont()->setBold(true);
-        $sheet->getStyle("B{$nameRow}")->getBorders()->getTop()->setBorderStyle(Border::BORDER_THIN);
-        $sheet->getStyle("D{$nameRow}:E{$nameRow}")->getBorders()->getTop()->setBorderStyle(Border::BORDER_THIN);
-
-        if (filled($this->user->position)) {
-            $this->text($sheet, 'B'.($nameRow + 1), $this->user->position);
-        }
-
-        $sheet->getStyle("B{$row}:E".($nameRow + 1))->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
     }
 
     private function submittedAt(): Carbon

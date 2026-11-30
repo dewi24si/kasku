@@ -42,7 +42,7 @@ class ReimbursementExportController extends Controller
     {
         Gate::authorize('view', $reimbursement);
 
-        $workbook = new ExpenseWorkbook(ReimbursementReport::for($reimbursement), $reimbursement->user);
+        $workbook = new ExpenseWorkbook(ReimbursementReport::for($reimbursement));
 
         return $workbook->build()->download($workbook->fileName());
     }

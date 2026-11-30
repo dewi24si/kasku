@@ -68,9 +68,10 @@ class ReimbursementPdfTest extends TestCase
         $this->assertStringContainsString('Pengguna Contoh', $html);
         $this->assertStringContainsString('Staf IT', $html);
         $this->assertStringContainsString('PT Maju Bersama', $html);
-        $this->assertSame(1, substr_count($html, 'Diajukan oleh'));
-        $this->assertStringContainsString('Disetujui oleh', $html);
-        $this->assertStringContainsString('Bapak Pembimbing', $html);
+        $this->assertStringNotContainsString('Diajukan oleh', $html);
+        $this->assertStringNotContainsString('Disetujui oleh', $html);
+        $this->assertStringNotContainsString('class="signatures"', $html);
+        $this->assertStringNotContainsString('Bapak Pembimbing', $html);
         $this->assertStringNotContainsString($user->email, $html);
     }
 
@@ -103,7 +104,7 @@ class ReimbursementPdfTest extends TestCase
     public function test_single_project_pdf_shows_expense_table_with_balance_terbilang(): void
     {
         $this->travelTo('2026-11-20 09:00:00');
-        $user = User::factory()->create(['supervisor_name' => null]);
+        $user = User::factory()->create();
         $project = Project::factory()->for($user)->create(['name' => 'Command Center Lanud']);
         Transaction::factory()->for($user)->income()->create(['project_id' => $project->id, 'amount' => 1_140_000, 'transaction_date' => '2026-11-02', 'description' => 'Uang pegangan']);
         Transaction::factory()->for($user)->reimbursable()->create(['project_id' => $project->id, 'amount' => 44_908, 'transaction_date' => '2026-11-05', 'description' => 'Bensin']);
@@ -119,7 +120,7 @@ class ReimbursementPdfTest extends TestCase
         $this->assertStringContainsString('>1.095.092<', $html);
         $this->assertStringContainsString('Sisa:</span>', $html);
         $this->assertStringContainsString('satu juta sembilan puluh lima ribu sembilan puluh dua rupiah', $html);
-        $this->assertStringContainsString('signature-blank', $html);
+        $this->assertStringNotContainsString('signature', $html);
     }
 
     public function test_receipt_photo_is_attached_from_private_disk_with_items(): void
