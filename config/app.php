@@ -78,6 +78,8 @@ return [
 
     'demo_password' => env('DEMO_PASSWORD'),
 
+    'demo_admin_password' => env('DEMO_ADMIN_PASSWORD'),
+
     /*
     |--------------------------------------------------------------------------
     | Application Timezone

@@ -22,6 +22,7 @@ use App\Services\Reimburse\ReimbursementManager;
 use App\SettlementType;
 use App\TransactionSource;
 use App\TransactionType;
+use App\UserRole;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -33,7 +34,8 @@ use Random\Engine\Mt19937;
 use Random\Randomizer;
 
 /**
- * Mengisi akun demo@kasku.test dengan data realistis untuk presentasi seminar.
+ * Mengisi akun demo@kasku.test dengan data realistis untuk presentasi seminar, ditambah akun super admin demo
+ * (admin@kasku.test) dan anggota kedua (demo2@kasku.test) untuk dua proyek tim. Semua data fiktif.
  *
  * Jalankan manual: php artisan db:seed --class=DemoSeeder (tidak dipanggil dari DatabaseSeeder).
  * Aman dijalankan berulang: data lama akun demo dihapus dulu, data pengguna lain tidak disentuh.
@@ -43,6 +45,16 @@ use Random\Randomizer;
 class DemoSeeder extends Seeder
 {
     public const DEMO_EMAIL = 'demo@kasku.test';
+
+    /**
+     * Akun super admin demo (fiktif). Password dari DEMO_ADMIN_PASSWORD.
+     */
+    public const ADMIN_EMAIL = 'admin@kasku.test';
+
+    /**
+     * Anggota kedua proyek tim ("Rekan Demo").
+     */
+    public const PARTNER_EMAIL = 'demo2@kasku.test';
 
     /**
      * Seed tetap supaya data demo sama setiap kali seeder dijalankan pada tanggal yang sama.
@@ -75,17 +87,181 @@ class DemoSeeder extends Seeder
         $today = Carbon::today();
 
         DB::transaction(function () use ($today): void {
+            $admin = $this->resetAdminUser();
             $user = $this->resetDemoUser();
+            $partner = $this->resetPartnerUser();
+
+            [$commandCenter, $cctv] = $this->seedTeamProjects($admin, [$user, $partner]);
 
             $this->seedHistory($user, $today);
             $this->seedWeeklySpike($user, $today);
             $this->seedTripPersonalExpenses($user, $today);
             $this->insertRows();
-            $this->seedReimburse($user, $today);
+            $this->seedReimburse($user, $today, $commandCenter, $cctv);
             $this->seedBudgets($user, $today);
             $this->seedRecurringTransactions($user, $today);
-            $this->seedChatConversation($user, $today);
+            $this->seedChatConversation($user, $today, $commandCenter);
+            $this->seedPartner($partner, $today, $commandCenter, $cctv);
         });
+    }
+
+    /**
+     * Akun super admin demo. Password dari DEMO_ADMIN_PASSWORD, atau acak dan ditampilkan sekali kalau kosong.
+     * Peran diisi lewat forceFill karena kolom role sengaja tidak fillable.
+     */
+    private function resetAdminUser(): User
+    {
+        $password = $this->passwordFor('app.demo_admin_password', 'DEMO_ADMIN_PASSWORD', self::ADMIN_EMAIL);
+
+        $admin = User::query()->updateOrCreate(
+            ['email' => self::ADMIN_EMAIL],
+            ['name' => 'Admin Demo Kasku', 'password' => $password, 'company_name' => 'PT Contoh Teknologi', 'position' => 'Manajer Proyek (contoh)'],
+        );
+        $admin->forceFill(['role' => UserRole::SuperAdmin, 'email_verified_at' => now(), 'onboarding_dismissed_at' => now()])->save();
+
+        $this->wipePersonalData($admin);
+
+        return $admin;
+    }
+
+    /**
+     * Akun anggota kedua ("Rekan Demo"). Memakai DEMO_PASSWORD yang sama dengan akun demo utama.
+     */
+    private function resetPartnerUser(): User
+    {
+        $password = $this->passwordFor('app.demo_password', 'DEMO_PASSWORD', self::PARTNER_EMAIL);
+
+        $partner = User::query()->updateOrCreate(
+            ['email' => self::PARTNER_EMAIL],
+            ['name' => 'Rekan Demo', 'password' => $password, 'company_name' => 'PT Contoh Teknologi', 'position' => 'Teknisi Lapangan (contoh)', 'supervisor_name' => 'Bapak Pembimbing'],
+        );
+        $partner->forceFill(['role' => UserRole::User, 'email_verified_at' => now(), 'onboarding_dismissed_at' => now(), 'team_notice_seen_at' => null])->save();
+
+        $this->wipePersonalData($partner);
+
+        return $partner;
+    }
+
+    /**
+     * Proyek "Command Center Lanud" dan "Integrasi CCTV Hanggar" sebagai proyek tim milik admin demo, dengan anggota
+     * akun demo dan rekan demo. Dibuat dengan updateOrCreate supaya idempoten dan anggota lain (kalau ada) tidak dihapus.
+     *
+     * @param  list<User>  $members
+     * @return array{0: Project, 1: Project}
+     */
+    private function seedTeamProjects(User $admin, array $members): array
+    {
+        return array_map(function (array $project) use ($admin, $members): Project {
+            [$name, $code] = $project;
+
+            $teamProject = Project::query()->updateOrCreate(
+                ['user_id' => $admin->id, 'name' => $name],
+                ['client' => 'TNI AU (contoh)', 'code' => $code, 'is_active' => true, 'is_team' => true, 'created_by' => $admin->id],
+            );
+            $teamProject->members()->syncWithoutDetaching(array_map(fn (User $member): int => $member->id, $members));
+
+            return $teamProject;
+        }, [['Command Center Lanud', 'DEMO-AU-01'], ['Integrasi CCTV Hanggar', 'DEMO-AU-02']]);
+    }
+
+    /**
+     * Rekan Demo: transaksi di kedua proyek tim (satu laporan Command Center sudah diajukan, belanja CCTV belum
+     * diajukan), ditambah data pribadi (transaksi, proyek pribadi, budget, chat) yang tidak boleh terlihat admin.
+     */
+    private function seedPartner(User $partner, Carbon $today, Project $commandCenter, Project $cctv): void
+    {
+        $manager = app(ReimbursementManager::class);
+        $daysAgo = fn (int $days): Carbon => $today->copy()->subDays($days);
+
+        $ids = [$this->officeIncome($partner, $commandCenter, $daysAgo(12), 'Uang pegangan teknisi Command Center Lanud', 2_000_000)->id];
+
+        foreach ([
+            [11, 'Transport', 'Bensin motor ke lokasi', 60_000, null],
+            [11, 'Belanja', 'Patch cord fiber optik 4 buah', 340_000, [['Patch cord FO 3 m', 4, 85_000]]],
+            [10, 'Makan & Minum', 'Makan siang teknisi 2 orang', 90_000, [['Nasi campur', 2, 35_000], ['Es teh', 2, 10_000]]],
+            [10, 'Belanja', 'Label kabel dan spidol', 45_000, null],
+        ] as [$days, $category, $description, $amount, $items]) {
+            $ids[] = $this->officeExpense($partner, $commandCenter, $category, $daysAgo($days), $description, $amount, $items)->id;
+        }
+
+        $manager->submit($partner, $ids, $daysAgo(9)->setTime(9, 0));
+
+        foreach ([
+            [4, 'Belanja', 'Kamera dome cadangan', 650_000, [['Kamera dome 2 MP', 1, 650_000]]],
+            [3, 'Transport', 'Parkir area hanggar', 10_000, null],
+        ] as [$days, $category, $description, $amount, $items]) {
+            $this->officeExpense($partner, $cctv, $category, $daysAgo($days), $description, $amount, $items);
+        }
+
+        $personalProject = Project::query()->create([
+            'user_id' => $partner->id, 'created_by' => $partner->id, 'is_team' => false,
+            'name' => 'Servis Laptop Tetangga', 'client' => 'Pribadi (contoh)', 'code' => 'PRIBADI-01',
+        ]);
+        $this->officeExpense($partner, $personalProject, 'Belanja', $daysAgo(6), 'SSD pengganti laptop tetangga', 420_000, null);
+
+        foreach ([
+            [TransactionType::Pemasukan, 'Gaji', $today->copy()->startOfMonth(), 'Gaji bulanan rekan', 4_500_000],
+            [TransactionType::Pengeluaran, 'Makan & Minum', $daysAgo(2), 'Martabak manis pribadi', 45_000],
+            [TransactionType::Pengeluaran, 'Hiburan', $daysAgo(5), 'Langganan musik pribadi', 55_000],
+        ] as [$type, $categoryName, $date, $description, $amount]) {
+            $categories = $type === TransactionType::Pemasukan ? $this->incomeCategories : $this->expenseCategories;
+
+            Transaction::query()->create([
+                'user_id' => $partner->id,
+                'category_id' => $categories->get($categoryName)->id,
+                'type' => $type,
+                'amount' => $amount,
+                'description' => $description,
+                'transaction_date' => $date->toDateString(),
+                'source' => TransactionSource::Manual,
+            ]);
+        }
+
+        Budget::query()->create([
+            'user_id' => $partner->id,
+            'category_id' => $this->expenseCategories->get('Makan & Minum')->id,
+            'amount' => 750_000,
+            'period' => $today->format('Y-m'),
+            'alert_threshold' => self::ALERT_THRESHOLD,
+        ]);
+
+        $sentAt = $daysAgo(2)->setTime(19, 0);
+        (new ChatMessage)->forceFill(['user_id' => $partner->id, 'role' => ChatRole::User, 'content' => 'beli martabak manis 45rb, pribadi', 'created_at' => $sentAt, 'updated_at' => $sentAt])->save();
+    }
+
+    /**
+     * Password akun demo dari config, atau acak (ditampilkan sekali di output seeder) kalau kosong.
+     */
+    private function passwordFor(string $configKey, string $envName, string $email): string
+    {
+        $password = config($configKey);
+
+        if (blank($password)) {
+            $password = Str::password(12, symbols: false);
+            $this->command?->warn("{$envName} kosong, password acak dibuat untuk {$email}: {$password}");
+
+            return $password;
+        }
+
+        $this->command?->info("Akun demo {$email} memakai password dari {$envName}.");
+
+        return (string) $password;
+    }
+
+    /**
+     * Hapus data milik akun demo (bukan proyek tim, dan bukan data pengguna lain).
+     */
+    private function wipePersonalData(User $user): void
+    {
+        ChatMessage::query()->where('user_id', $user->id)->delete();
+        AiFunctionLog::query()->where('user_id', $user->id)->delete();
+        Reimbursement::query()->where('user_id', $user->id)->delete();
+        Transaction::withTrashed()->where('user_id', $user->id)->forceDelete();
+        Project::query()->personalOf($user)->delete();
+        Budget::query()->where('user_id', $user->id)->delete();
+        RecurringTransaction::query()->where('user_id', $user->id)->delete();
+        Category::query()->where('user_id', $user->id)->delete();
+        $this->deleteDemoReceipts($user);
     }
 
     private function loadDefaultCategories(): void
@@ -102,12 +278,7 @@ class DemoSeeder extends Seeder
 
     private function resetDemoUser(): User
     {
-        $password = config('app.demo_password');
-        $isGeneratedPassword = blank($password);
-
-        if ($isGeneratedPassword) {
-            $password = Str::password(12, symbols: false);
-        }
+        $password = $this->passwordFor('app.demo_password', 'DEMO_PASSWORD', self::DEMO_EMAIL);
 
         $user = User::query()->updateOrCreate(
             ['email' => self::DEMO_EMAIL],
@@ -119,23 +290,9 @@ class DemoSeeder extends Seeder
                 'supervisor_name' => 'Bapak Pembimbing',
             ],
         );
-        $user->forceFill(['email_verified_at' => now(), 'onboarding_dismissed_at' => now()])->save();
+        $user->forceFill(['role' => UserRole::User, 'email_verified_at' => now(), 'onboarding_dismissed_at' => now(), 'team_notice_seen_at' => null])->save();
 
-        ChatMessage::query()->where('user_id', $user->id)->delete();
-        AiFunctionLog::query()->where('user_id', $user->id)->delete();
-        Reimbursement::query()->where('user_id', $user->id)->delete();
-        Transaction::withTrashed()->where('user_id', $user->id)->forceDelete();
-        Project::query()->where('user_id', $user->id)->delete();
-        Budget::query()->where('user_id', $user->id)->delete();
-        RecurringTransaction::query()->where('user_id', $user->id)->delete();
-        Category::query()->where('user_id', $user->id)->delete();
-        $this->deleteDemoReceipts($user);
-
-        if ($isGeneratedPassword) {
-            $this->command?->warn('DEMO_PASSWORD kosong, password acak dibuat untuk '.self::DEMO_EMAIL.': '.$password);
-        } else {
-            $this->command?->info('Akun demo '.self::DEMO_EMAIL.' memakai password dari DEMO_PASSWORD.');
-        }
+        $this->wipePersonalData($user);
 
         return $user;
     }
@@ -282,16 +439,16 @@ class DemoSeeder extends Seeder
      * Semua tanggal relatif terhadap hari seeder dijalankan dan tidak pernah di masa depan.
      *
      * - Pemeliharaan Ruang Server (diarsipkan): laporan lama, sisa uang pegangan dikembalikan ke kantor.
+     * Command Center Lanud dan Integrasi CCTV Hanggar adalah proyek tim (milik admin demo), dua lainnya proyek pribadi.
+     *
      * - Command Center Lanud: laporan ±2 bulan lalu dibatalkan lalu diajukan ulang, selesai dengan sisa dibawa.
      *   Beberapa hari terakhir ada uang pegangan baru dan perjalanan dinas 5 hari yang belum diajukan.
      * - Integrasi CCTV Hanggar: pakai uang pribadi. Laporan ±1 bulan lalu kekurangannya diganti kantor, belanja
      *   material terbaru belum diajukan (SISA negatif).
      * - Upgrade Radio Komunikasi: laporan terbaru sudah diajukan dan belum diselesaikan (SISA positif kecil).
      */
-    private function seedReimburse(User $user, Carbon $today): void
+    private function seedReimburse(User $user, Carbon $today, Project $commandCenter, Project $cctv): void
     {
-        $commandCenter = $this->demoProject($user, 'Command Center Lanud', 'DEMO-AU-01');
-        $cctv = $this->demoProject($user, 'Integrasi CCTV Hanggar', 'DEMO-AU-02');
         $serverRoom = $this->demoProject($user, 'Pemeliharaan Ruang Server', 'DEMO-AU-03');
         $radio = $this->demoProject($user, 'Upgrade Radio Komunikasi', 'DEMO-AU-04');
 
@@ -438,7 +595,7 @@ class DemoSeeder extends Seeder
 
     private function demoProject(User $user, string $name, string $code): Project
     {
-        return Project::query()->create(['user_id' => $user->id, 'name' => $name, 'client' => 'TNI AU (contoh)', 'code' => $code]);
+        return Project::query()->create(['user_id' => $user->id, 'created_by' => $user->id, 'is_team' => false, 'name' => $name, 'client' => 'TNI AU (contoh)', 'code' => $code]);
     }
 
     private function officeIncome(User $user, Project $project, Carbon $date, string $description, int $amount): Transaction
@@ -622,9 +779,8 @@ class DemoSeeder extends Seeder
      * Riwayat chat contoh. Kartunya dibuat oleh fungsi AI yang asli (tanpa memanggil API), jadi bentuknya sama persis
      * dengan hasil chat sungguhan. Semua pesan bertanggal sebelum hari ini supaya tidak mengurangi kuota chat harian.
      */
-    private function seedChatConversation(User $user, Carbon $today): void
+    private function seedChatConversation(User $user, Carbon $today, Project $commandCenter): void
     {
-        $commandCenter = Project::query()->where('user_id', $user->id)->where('code', 'DEMO-AU-01')->firstOrFail();
         $projectMode = ['type' => 'project_mode', 'project_id' => $commandCenter->id, 'project_name' => $commandCenter->name];
         $tambah = app(TambahTransaksiFunction::class);
         $tripStart = $today->copy()->subDays(5);

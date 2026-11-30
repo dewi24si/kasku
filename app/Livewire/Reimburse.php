@@ -66,14 +66,67 @@ class Reimburse extends Component
     public string $settlementChoice = '';
 
     /**
+     * Pemberitahuan privasi proyek tim, ditampilkan sekali saat pertama kali membuka Reimburse sebagai anggota proyek tim.
+     */
+    public bool $showTeamNotice = false;
+
+    public function mount(): void
+    {
+        $user = auth()->user();
+
+        if ($user->team_notice_seen_at === null && $user->teamProjects()->exists()) {
+            $this->showTeamNotice = true;
+            $user->forceFill(['team_notice_seen_at' => now()])->save();
+        }
+    }
+
+    public function dismissTeamNotice(): void
+    {
+        $this->showTeamNotice = false;
+    }
+
+    /**
+     * Semua proyek yang bisa dibaca user (untuk filter dan ekspor): proyek pribadi, proyek tim tempat dia jadi anggota,
+     * dan proyek tim yang pernah dia pakai sebelum dikeluarkan.
+     *
      * @return Collection<int, Project>
      */
     #[Computed]
     public function projects(): Collection
     {
         return Project::query()
-            ->where('user_id', auth()->id())
+            ->visibleTo(auth()->user())
+            ->orderByDesc('is_active')
+            ->orderBy('name')
+            ->get();
+    }
+
+    /**
+     * Proyek pribadi milik user, bisa dikelola sendiri.
+     *
+     * @return Collection<int, Project>
+     */
+    #[Computed]
+    public function personalProjects(): Collection
+    {
+        return Project::query()
+            ->personalOf(auth()->user())
             ->withCount('transactions')
+            ->orderByDesc('is_active')
+            ->orderBy('name')
+            ->get();
+    }
+
+    /**
+     * Proyek tim dari admin tempat user jadi anggota. Tidak bisa diubah; jumlah transaksi hanya milik user sendiri.
+     *
+     * @return Collection<int, Project>
+     */
+    #[Computed]
+    public function teamProjects(): Collection
+    {
+        return auth()->user()->teamProjects()
+            ->withCount(['transactions' => fn ($query) => $query->where('user_id', auth()->id())])
             ->orderByDesc('is_active')
             ->orderBy('name')
             ->get();
@@ -409,7 +462,7 @@ class Reimburse extends Component
         if ($project) {
             $project->update($attributes);
         } else {
-            Project::query()->create([...$attributes, 'user_id' => auth()->id()]);
+            Project::query()->create([...$attributes, 'user_id' => auth()->id(), 'created_by' => auth()->id(), 'is_team' => false]);
         }
 
         $this->showProjectForm = false;
@@ -424,7 +477,7 @@ class Reimburse extends Component
 
         $project->update(['is_active' => ! $project->is_active]);
 
-        unset($this->projects);
+        unset($this->projects, $this->personalProjects);
         $this->dispatch('toast', message: $project->is_active
             ? "Proyek {$project->name} diaktifkan lagi."
             : "Proyek {$project->name} diarsipkan. Proyek ini tidak muncul lagi di pilihan transaksi baru.", type: 'success');
@@ -468,7 +521,7 @@ class Reimburse extends Component
     #[On('transaction-saved')]
     public function refreshLists(): void
     {
-        unset($this->projects, $this->unsubmittedTransactions, $this->unsubmittedGroups, $this->unsubmittedSummary, $this->selectedSummary, $this->reimbursements, $this->createdReimbursement, $this->settlement);
+        unset($this->projects, $this->personalProjects, $this->teamProjects, $this->unsubmittedTransactions, $this->unsubmittedGroups, $this->unsubmittedSummary, $this->selectedSummary, $this->reimbursements, $this->createdReimbursement, $this->settlement);
     }
 
     /**
@@ -479,9 +532,12 @@ class Reimburse extends Component
         return array_values(array_map('intval', array_filter($this->selectedTransactionIds, fn (mixed $id): bool => ctype_digit((string) $id))));
     }
 
+    /**
+     * Hanya proyek pribadi milik user. Proyek tim tidak pernah bisa diubah dari halaman ini, termasuk oleh admin pembuatnya.
+     */
     private function findOwnedProject(int $projectId): Project
     {
-        return Project::query()->where('user_id', auth()->id())->findOrFail($projectId);
+        return Project::query()->personalOf(auth()->user())->findOrFail($projectId);
     }
 
     private function findOwnedReimbursement(int $reimbursementId): Reimbursement

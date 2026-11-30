@@ -91,7 +91,7 @@ class Chat extends Component
     #[Computed]
     public function projects(): Collection
     {
-        return auth()->user()->projects()->active()->orderBy('name')->get(['id', 'name', 'code']);
+        return Project::query()->usableBy(auth()->user())->active()->orderBy('name')->get(['id', 'name', 'code', 'is_team']);
     }
 
     #[Computed]
@@ -132,7 +132,7 @@ class Chat extends Component
     public function selectProject(int $projectId): void
     {
         $project = Project::query()->findOrFail($projectId);
-        $this->authorize('view', $project);
+        $this->authorize('use', $project);
 
         if (! $project->is_active) {
             $this->dispatch('toast', message: "Proyek {$project->name} sudah diarsipkan. Aktifkan lagi di halaman Reimburse.", type: 'error');
@@ -160,7 +160,7 @@ class Chat extends Component
     {
         $transaction = $this->taggableTransaction($transactionId);
         $project = Project::query()->findOrFail($projectId);
-        $this->authorize('view', $project);
+        $this->authorize('use', $project);
 
         if ($transaction === null) {
             return;
@@ -224,7 +224,7 @@ class Chat extends Component
             return null;
         }
 
-        return auth()->user()->projects()->active()->whereKey((int) $projectId)->first();
+        return Project::query()->usableBy(auth()->user())->active()->whereKey((int) $projectId)->first();
     }
 
     /**

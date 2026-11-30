@@ -132,6 +132,29 @@ class Transaction extends Model
             || $this->reimbursement_role === self::ROLE_SETTLEMENT;
     }
 
+    /**
+     * Transaksi yang proyeknya proyek tim. Satu-satunya jenis transaksi yang boleh dibaca super admin.
+     * Transaksi tanpa proyek atau di proyek pribadi tidak pernah masuk scope ini.
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function inTeamProject(Builder $query, ?Project $project = null): void
+    {
+        if ($project !== null) {
+            $query->where('project_id', $project->is_team ? $project->id : 0);
+
+            return;
+        }
+
+        $query->whereHas('project', fn (Builder $query) => $query->where('is_team', true));
+    }
+
+    public function isInTeamProject(): bool
+    {
+        return $this->project_id !== null && $this->project?->is_team === true;
+    }
+
     public function scopeLabel(): string
     {
         return ($this->isProjectRelated() ? TransactionScope::Proyek : TransactionScope::Pribadi)->label();

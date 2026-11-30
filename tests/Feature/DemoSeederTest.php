@@ -104,7 +104,7 @@ class DemoSeederTest extends TestCase
         $this->assertSame('PT Contoh Teknologi', $demo->company_name);
         $this->assertSame('Staf IT (Magang)', $demo->position);
 
-        $projects = Project::query()->where('user_id', $demo->id)->orderBy('code')->get()->keyBy('code');
+        $projects = Project::query()->usableBy($demo)->orderBy('code')->get()->keyBy('code');
         $this->assertSame(['DEMO-AU-01', 'DEMO-AU-02', 'DEMO-AU-03', 'DEMO-AU-04'], $projects->keys()->all());
         $this->assertSame(['Command Center Lanud', 'Integrasi CCTV Hanggar', 'Pemeliharaan Ruang Server', 'Upgrade Radio Komunikasi'], $projects->pluck('name')->values()->all());
         $this->assertSame(['TNI AU (contoh)'], $projects->pluck('client')->unique()->values()->all());
@@ -199,7 +199,7 @@ class DemoSeederTest extends TestCase
         $this->seed(DemoSeeder::class);
 
         $demo = User::query()->where('email', DemoSeeder::DEMO_EMAIL)->firstOrFail();
-        $commandCenter = Project::query()->where('user_id', $demo->id)->where('code', 'DEMO-AU-01')->sole();
+        $commandCenter = Project::query()->usableBy($demo)->where('code', 'DEMO-AU-01')->sole();
 
         $this->assertSame(0, $demo->chatMessages()->where('role', ChatRole::User)->where('created_at', '>=', Carbon::today())->count());
         $this->assertSame(12, $demo->chatMessages()->count());
@@ -271,7 +271,7 @@ class DemoSeederTest extends TestCase
         $this->seed(DemoSeeder::class);
 
         $demo = User::query()->where('email', DemoSeeder::DEMO_EMAIL)->firstOrFail();
-        $text = Project::query()->where('user_id', $demo->id)->get()->toJson()
+        $text = Project::query()->usableBy($demo)->get()->toJson()
             .Transaction::query()->where('user_id', $demo->id)->pluck('description')->toJson()
             .ChatMessage::query()->where('user_id', $demo->id)->get()->toJson()
             .TransactionItem::query()->whereIn('transaction_id', Transaction::query()->where('user_id', $demo->id)->select('id'))->pluck('name')->toJson();
@@ -327,6 +327,66 @@ class DemoSeederTest extends TestCase
         $this->assertSame($before, $this->countsFor($other));
         $this->assertSame(1, Category::query()->where('user_id', $other->id)->count());
         $this->assertSame($passwordHash, $other->refresh()->password);
+    }
+
+    public function test_creates_demo_admin_partner_and_team_projects_idempotently(): void
+    {
+        $this->travelTo('2026-11-20 10:00:00');
+        config(['app.demo_admin_password' => 'admin-seminar-2026']);
+
+        $this->seed(DemoSeeder::class);
+        $this->seed(DemoSeeder::class);
+
+        $admin = User::query()->where('email', DemoSeeder::ADMIN_EMAIL)->sole();
+        $demo = User::query()->where('email', DemoSeeder::DEMO_EMAIL)->sole();
+        $partner = User::query()->where('email', DemoSeeder::PARTNER_EMAIL)->sole();
+
+        $this->assertTrue($admin->isSuperAdmin());
+        $this->assertTrue(Hash::check('admin-seminar-2026', $admin->password));
+        $this->assertFalse($demo->isSuperAdmin());
+        $this->assertSame('Rekan Demo', $partner->name);
+        $this->assertFalse($partner->isSuperAdmin());
+
+        $teamProjects = Project::query()->team()->orderBy('code')->get();
+        $this->assertSame(['Command Center Lanud', 'Integrasi CCTV Hanggar'], $teamProjects->pluck('name')->all());
+
+        foreach ($teamProjects as $teamProject) {
+            $this->assertSame($admin->id, $teamProject->created_by);
+            $this->assertEqualsCanonicalizing([$demo->id, $partner->id], $teamProject->members()->pluck('users.id')->all());
+        }
+
+        [$commandCenter, $cctv] = $teamProjects->all();
+        $this->assertGreaterThan(0, Transaction::query()->where('user_id', $partner->id)->where('project_id', $commandCenter->id)->count());
+        $this->assertGreaterThan(0, Transaction::query()->where('user_id', $partner->id)->where('project_id', $cctv->id)->count());
+        $this->assertSame(1, Reimbursement::query()->where('user_id', $partner->id)->count());
+        $this->assertSame($commandCenter->id, Reimbursement::query()->where('user_id', $partner->id)->sole()->project_id);
+
+        $this->assertGreaterThan(0, Transaction::query()->where('user_id', $partner->id)->personal()->count());
+        $this->assertSame(1, Budget::query()->where('user_id', $partner->id)->count());
+        $this->assertSame(1, $partner->chatMessages()->count());
+        $this->assertTrue(Project::query()->personalOf($partner)->exists());
+
+        $this->actingAs($admin)->get(route('admin.proyek.detail', [$commandCenter, 'anggota' => $partner->id]))
+            ->assertOk()
+            ->assertSee('Uang pegangan teknisi Command Center Lanud');
+
+        $this->actingAs($admin)->get(route('admin.proyek.detail', [$commandCenter, 'anggota' => $demo->id, 'dari' => '2026-11-13']))
+            ->assertOk()
+            ->assertSee('Uang pegangan perjalanan dinas Command Center Lanud')
+            ->assertDontSee('Martabak manis pribadi')
+            ->assertDontSee('SSD pengganti laptop tetangga')
+            ->assertDontSee('Bakso urat dekat hotel');
+    }
+
+    public function test_generates_random_admin_password_when_setting_is_empty(): void
+    {
+        config(['app.demo_admin_password' => null]);
+
+        $this->artisan('db:seed', ['--class' => DemoSeeder::class])
+            ->expectsOutputToContain('DEMO_ADMIN_PASSWORD kosong, password acak dibuat untuk '.DemoSeeder::ADMIN_EMAIL)
+            ->assertSuccessful();
+
+        $this->assertTrue(User::query()->where('email', DemoSeeder::ADMIN_EMAIL)->sole()->isSuperAdmin());
     }
 
     public function test_uses_password_from_demo_password_setting(): void

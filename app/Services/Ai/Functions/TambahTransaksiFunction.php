@@ -4,6 +4,7 @@ namespace App\Services\Ai\Functions;
 
 use App\Models\Category;
 use App\Models\ChatMessage;
+use App\Models\Project;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Services\Ai\AiFunctionResult;
@@ -164,7 +165,7 @@ class TambahTransaksiFunction implements AiFunction
             return null;
         }
 
-        return $user->projects()->active()->whereKey((int) $projectId)->value('id');
+        return Project::query()->usableBy($user)->active()->whereKey((int) $projectId)->value('id');
     }
 
     /**

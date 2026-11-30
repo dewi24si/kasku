@@ -77,7 +77,7 @@
                                         @if ($loop->index >= \App\Livewire\Chat::QUICK_TAG_LIMIT) x-show="more" style="display: none" @endif
                                         class="btn btn-xs h-auto min-h-7 max-w-full border-base-300 bg-base-100 py-1 font-medium text-base-content"
                                     >
-                                        <span class="truncate">{{ $project->name }}</span>
+                                        <span class="truncate">{{ $project->optionLabel() }}</span>
                                     </button>
                                 @endforeach
                                 @if ($chatProjects->count() > \App\Livewire\Chat::QUICK_TAG_LIMIT)

@@ -4,6 +4,19 @@
         <p class="text-sm text-neutral">Kelola akun, tampilan, dan kategorimu</p>
     </div>
 
+    @if (auth()->user()->isSuperAdmin())
+        <a href="{{ route('admin.proyek') }}" wire:navigate class="card flex-row items-center gap-3 border border-primary/40 bg-base-100 p-4 hover:bg-base-200/60" data-admin-link>
+            <span class="flex size-9 shrink-0 items-center justify-center rounded-field bg-primary/10 text-primary">
+                <i data-lucide="shield-check" class="size-5"></i>
+            </span>
+            <span class="min-w-0 flex-1">
+                <span class="block text-sm font-semibold">Halaman Admin</span>
+                <span class="block text-xs text-neutral">Kelola proyek tim dan lihat rekap transaksi proyek anggota.</span>
+            </span>
+            <i data-lucide="chevron-right" class="size-4 text-neutral"></i>
+        </a>
+    @endif
+
     <div
         class="card border border-base-300 bg-base-100"
         x-data="{

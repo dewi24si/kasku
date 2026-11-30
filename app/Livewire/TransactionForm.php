@@ -57,9 +57,7 @@ class TransactionForm extends Component
             'projectId' => [
                 'nullable',
                 'integer',
-                Rule::exists('projects', 'id')
-                    ->where('user_id', auth()->id())
-                    ->where(fn ($query) => $query->where('is_active', true)->orWhere('id', $this->currentProjectId())),
+                Rule::in($this->projects->modelKeys()),
             ],
         ];
     }
@@ -94,16 +92,20 @@ class TransactionForm extends Component
     }
 
     /**
-     * Proyek aktif untuk pilihan transaksi. Proyek arsip tetap muncul kalau sudah terpasang di transaksi yang sedang diubah.
+     * Proyek aktif yang boleh dipakai (pribadi + proyek tim tempat user jadi anggota). Proyek yang sudah terpasang di
+     * transaksi yang sedang diubah tetap muncul walau sudah diarsipkan atau user sudah dikeluarkan dari proyek timnya.
      *
      * @return Collection<int, Project>
      */
     #[Computed]
     public function projects(): Collection
     {
+        $currentProjectId = $this->currentProjectId();
+
         return Project::query()
-            ->where('user_id', auth()->id())
-            ->where(fn ($query) => $query->where('is_active', true)->orWhere('id', $this->currentProjectId()))
+            ->where(fn ($query) => $query
+                ->where(fn ($query) => $query->usableBy(auth()->user())->active())
+                ->orWhere('id', $currentProjectId))
             ->orderBy('name')
             ->get();
     }

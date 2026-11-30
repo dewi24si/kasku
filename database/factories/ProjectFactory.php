@@ -24,7 +24,20 @@ class ProjectFactory extends Factory
             'client' => $this->faker->optional()->company(),
             'code' => $this->faker->optional()->bothify('PRJ-###'),
             'is_active' => true,
+            'is_team' => false,
         ];
+    }
+
+    /**
+     * Proyek tim yang dibuat super admin. Tambahkan anggota lewat ->hasAttached() atau members()->attach().
+     */
+    public function team(?User $admin = null): static
+    {
+        return $this->state(function (array $attributes) use ($admin): array {
+            $admin ??= User::factory()->superAdmin()->create();
+
+            return ['user_id' => $admin->id, 'created_by' => $admin->id, 'is_team' => true];
+        });
     }
 
     public function archived(): static

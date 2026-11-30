@@ -50,13 +50,13 @@ class PromptBuilder
             ->values();
 
         $projects = Project::query()
-            ->where('user_id', $user->id)
+            ->usableBy($user)
             ->active()
             ->orderBy('name')
-            ->get(['id', 'name', 'client', 'code'])
+            ->get(['id', 'name', 'client', 'code', 'is_team'])
             ->map(fn (Project $project): array => [
                 'id' => $project->id,
-                'name' => $project->name,
+                'name' => $project->optionLabel(),
                 'client' => $project->client,
                 'code' => $project->code,
             ])
@@ -136,7 +136,7 @@ class PromptBuilder
             Daftar kategori milik user (id, name, type):
             {$categories->toJson()}
 
-            Daftar proyek aktif milik user (id, name, client, code):
+            Daftar proyek aktif yang boleh dipakai user (id, name, client, code). Nama berakhiran "(tim)" adalah proyek tim dari admin: pakai sama seperti proyek lain, sebut namanya tanpa "(tim)" kalau tidak perlu:
             {$projects->toJson()}
 
             Daftar transaksi terbaru milik user (maksimal 20, terbaru dulu):

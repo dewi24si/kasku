@@ -16,11 +16,16 @@ class ReimbursementPolicy
     }
 
     /**
-     * Determine whether the user can view the model.
+     * Pemilik selalu boleh. Super admin hanya boleh melihat/mengunduh pengajuan yang proyeknya proyek tim.
+     * Mengubah, membatalkan, dan menyelesaikan tetap hanya pemilik (update).
      */
     public function view(User $user, Reimbursement $reimbursement): bool
     {
-        return $user->id === $reimbursement->user_id;
+        if ($user->id === $reimbursement->user_id) {
+            return true;
+        }
+
+        return $user->isSuperAdmin() && $reimbursement->project_id !== null && $reimbursement->project?->is_team === true;
     }
 
     /**

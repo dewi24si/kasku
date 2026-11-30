@@ -16,11 +16,16 @@ class TransactionPolicy
     }
 
     /**
-     * Determine whether the user can view the model.
+     * Pemilik selalu boleh. Super admin hanya boleh MEMBACA transaksi yang proyeknya proyek tim;
+     * transaksi tanpa proyek atau di proyek pribadi tidak pernah terlihat admin.
      */
     public function view(User $user, Transaction $transaction): bool
     {
-        return $user->id === $transaction->user_id;
+        if ($user->id === $transaction->user_id) {
+            return true;
+        }
+
+        return $user->isSuperAdmin() && $transaction->isInTeamProject();
     }
 
     /**

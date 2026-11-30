@@ -28,7 +28,7 @@ trait ScopesToUser
     }
 
     /**
-     * Proyek aktif milik user, dengan pesan Bahasa Indonesia untuk dibalas ke user. $alsoAllowProjectId mengizinkan
+     * Proyek aktif yang boleh dipakai user (pribadi + proyek tim tempat dia jadi anggota), dengan pesan Bahasa Indonesia untuk dibalas ke user. $alsoAllowProjectId mengizinkan
      * proyek arsip yang sudah terpasang di transaksi yang sedang diubah.
      *
      * @return array{0: string, 1: Closure}
@@ -39,9 +39,10 @@ trait ScopesToUser
             'integer',
             function (string $attribute, mixed $value, Closure $fail) use ($user, $alsoAllowProjectId): void {
                 $exists = Project::query()
-                    ->where('user_id', $user->id)
                     ->whereKey($value)
-                    ->where(fn ($query) => $query->where('is_active', true)->orWhere('id', $alsoAllowProjectId))
+                    ->where(fn ($query) => $query
+                        ->where(fn ($query) => $query->usableBy($user)->active())
+                        ->orWhere('id', $alsoAllowProjectId))
                     ->exists();
 
                 if (! $exists) {
@@ -52,13 +53,21 @@ trait ScopesToUser
     }
 
     /**
-     * Proyek milik user, termasuk yang sudah diarsipkan (untuk pertanyaan/ringkasan, bukan untuk mencatat).
+     * Proyek yang boleh dibaca user, termasuk yang sudah diarsipkan dan proyek tim yang pernah dia pakai
+     * (untuk pertanyaan/ringkasan, bukan untuk mencatat). Ringkasannya tetap hanya menghitung transaksi user sendiri.
      *
-     * @return array{0: string, 1: Exists}
+     * @return array{0: string, 1: Closure}
      */
     protected function ownedProjectRule(User $user): array
     {
-        return ['integer', Rule::exists('projects', 'id')->where('user_id', $user->id)];
+        return [
+            'integer',
+            function (string $attribute, mixed $value, Closure $fail) use ($user): void {
+                if (! Project::query()->visibleTo($user)->whereKey($value)->exists()) {
+                    $fail('Proyek itu tidak ada di daftar proyekmu.');
+                }
+            },
+        ];
     }
 
     /**
@@ -93,7 +102,7 @@ trait ScopesToUser
     protected function transactionScopeDescription(User $user, array $args, TransactionScope $scope): string
     {
         if (! empty($args['project_id'])) {
-            return 'proyek '.$user->projects()->whereKey($args['project_id'])->value('name');
+            return 'proyek '.Project::query()->visibleTo($user)->whereKey($args['project_id'])->value('name');
         }
 
         return match ($scope) {

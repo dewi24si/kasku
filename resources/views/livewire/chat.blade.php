@@ -35,7 +35,7 @@
             <div class="mb-2 flex" data-project-pill>
                 <span class="inline-flex max-w-full items-center gap-1.5 rounded-selector border border-primary/40 bg-primary/10 py-0.5 pr-0.5 pl-2.5 text-xs font-medium text-primary">
                     <i data-lucide="briefcase" class="size-3.5 shrink-0"></i>
-                    <span class="truncate">Proyek: {{ $activeProject->name }}</span>
+                    <span class="truncate">Proyek: {{ $activeProject->optionLabel() }}</span>
                     <button type="button" wire:click="clearProject" class="btn btn-ghost btn-xs btn-circle size-6 min-h-6 text-primary" aria-label="Keluar dari mode proyek" title="Keluar dari mode proyek">
                         <i data-lucide="x" class="size-3.5"></i>
                     </button>
@@ -61,7 +61,7 @@
                     ])
                 >
                     <i data-lucide="briefcase" class="size-3.5 shrink-0 text-primary"></i>
-                    <span class="min-w-0 flex-1 truncate font-medium">{{ $project->name }}</span>
+                    <span class="min-w-0 flex-1 truncate font-medium">{{ $project->optionLabel() }}</span>
                     @if (filled($project->code))
                         <span class="shrink-0 font-mono text-xs text-neutral">{{ $project->code }}</span>
                     @endif

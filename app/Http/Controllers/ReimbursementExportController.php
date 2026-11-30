@@ -18,9 +18,10 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 class ReimbursementExportController extends Controller
 {
     /**
-     * Laporan reimburse satu pengajuan dalam PDF, siap diserahkan ke kantor.
+     * Laporan reimburse satu pengajuan dalam PDF, siap diserahkan ke kantor. Kepala laporan selalu memakai data
+     * pemilik pengajuan, juga saat diunduh super admin untuk proyek tim.
      */
-    public function pdf(Request $request, Reimbursement $reimbursement): Response
+    public function pdf(Reimbursement $reimbursement): Response
     {
         Gate::authorize('view', $reimbursement);
 
@@ -28,7 +29,7 @@ class ReimbursementExportController extends Controller
 
         return Pdf::loadView('exports.reimbursement-pdf', [
             'report' => $report,
-            'user' => $request->user(),
+            'user' => $reimbursement->user,
             'generatedAt' => Carbon::now(),
         ])
             ->setPaper('a4')

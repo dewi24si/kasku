@@ -86,7 +86,7 @@ class UbahTransaksiFunction implements RequiresConfirmation
         if (array_key_exists('project_id', $args['changes'] ?? [])) {
             $after['project'] = $this->projectCard($this->attributesFrom($args['changes'])['project_id'] === null
                 ? null
-                : Project::query()->where('user_id', $user->id)->find($args['changes']['project_id']));
+                : Project::query()->visibleTo($user)->find($args['changes']['project_id']));
             unset($after['project_id']);
         }
 

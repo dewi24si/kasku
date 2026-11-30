@@ -22,6 +22,16 @@
         </button>
     </div>
 
+    @if ($showTeamNotice)
+        <div class="flex items-start gap-3 rounded-box border border-primary/40 bg-primary/5 p-3 text-sm" role="status" data-team-notice>
+            <i data-lucide="users" class="mt-0.5 size-4 shrink-0"></i>
+            <p class="flex-1">Transaksi yang kamu masukkan ke proyek tim bisa dilihat oleh admin proyek. Transaksi pribadi, chat, dan budget-mu tetap tidak terlihat.</p>
+            <button type="button" wire:click="dismissTeamNotice" class="btn btn-ghost btn-xs btn-square" aria-label="Tutup pemberitahuan">
+                <i data-lucide="x" class="size-3.5"></i>
+            </button>
+        </div>
+    @endif
+
     @if ($report = $this->createdReimbursement)
         <div class="card border border-primary/40 bg-base-100" role="status">
             <div class="card-body gap-3">
@@ -71,7 +81,7 @@
                     <select wire:model.live="projectFilter" class="select select-sm min-w-0 flex-1" aria-label="Filter proyek">
                         <option value="">Semua proyek</option>
                         @foreach ($this->projects as $project)
-                            <option value="{{ $project->id }}">{{ $project->name }}{{ $project->is_active ? '' : ' (arsip)' }}</option>
+                            <option value="{{ $project->id }}">{{ $project->optionLabel() }}{{ $project->is_active ? '' : ' (arsip)' }}</option>
                         @endforeach
                         <option value="{{ \App\Livewire\Reimburse::FILTER_WITHOUT_PROJECT }}">Tanpa proyek</option>
                     </select>
@@ -212,13 +222,46 @@
                         </button>
                     </div>
 
-                    @if ($this->projects->isEmpty())
+                    @if ($this->teamProjects->isNotEmpty())
+                        <div data-team-projects>
+                            <p class="label-struk mb-1.5">Proyek Tim</p>
+                            <div class="divide-y divide-base-300">
+                                @foreach ($this->teamProjects as $project)
+                                    <div wire:key="team-project-{{ $project->id }}" class="flex items-center gap-2 py-2.5 first:pt-0">
+                                        <div class="min-w-0 flex-1">
+                                            <div class="flex items-center gap-2">
+                                                <p @class(['truncate text-sm font-medium', 'text-neutral' => ! $project->is_active])>{{ $project->name }}</p>
+                                                <span class="label-struk shrink-0 rounded-selector border border-primary/40 bg-primary/10 px-1.5 text-[0.625rem] text-primary">Tim</span>
+                                                @unless ($project->is_active)
+                                                    <span class="label-struk shrink-0 rounded-selector border border-base-300 px-1.5 text-[0.625rem]">Arsip</span>
+                                                @endunless
+                                            </div>
+                                            <p class="truncate text-xs text-neutral">
+                                                {{ $project->clientAndCode() ?? 'Tanpa client/kode' }} &middot; {{ $project->transactions_count }} transaksimu
+                                            </p>
+                                        </div>
+                                        <span class="shrink-0 text-neutral" title="Dikelola admin">
+                                            <i data-lucide="lock-keyhole" class="size-3.5"></i>
+                                            <span class="sr-only">Dikelola admin</span>
+                                        </span>
+                                    </div>
+                                @endforeach
+                            </div>
+                            <p class="mt-1 text-[0.6875rem] text-neutral">Dari admin, tidak bisa diubah. Transaksi yang kamu masukkan ke proyek tim bisa dilihat admin proyek.</p>
+                        </div>
+                    @endif
+
+                    @if ($this->teamProjects->isNotEmpty())
+                        <p class="label-struk -mb-1.5">Proyek Pribadi</p>
+                    @endif
+
+                    @if ($this->personalProjects->isEmpty())
                         <p class="rounded-field border border-dashed border-base-300 p-4 text-center text-xs text-neutral">
-                            Belum ada proyek. Tambahkan proyek kantor supaya pengeluaran reimburse bisa dikelompokkan.
+                            Belum ada proyek pribadi. Tambahkan proyek kantor supaya pengeluaran reimburse bisa dikelompokkan.
                         </p>
                     @else
-                        <div class="divide-y divide-base-300">
-                            @foreach ($this->projects as $project)
+                        <div class="divide-y divide-base-300" data-personal-projects>
+                            @foreach ($this->personalProjects as $project)
                                 <div wire:key="project-{{ $project->id }}" class="flex items-center gap-2 py-2.5 first:pt-0 last:pb-0">
                                     <div class="min-w-0 flex-1">
                                         <div class="flex items-center gap-2">
@@ -505,7 +548,7 @@
                         <select name="project_id" wire:model="exportProjectId" class="select w-full">
                             <option value="">Semua proyek</option>
                             @foreach ($this->projects as $project)
-                                <option value="{{ $project->id }}">{{ $project->name }}{{ $project->is_active ? '' : ' (arsip)' }}</option>
+                                <option value="{{ $project->id }}">{{ $project->optionLabel() }}{{ $project->is_active ? '' : ' (arsip)' }}</option>
                             @endforeach
                         </select>
                     </fieldset>

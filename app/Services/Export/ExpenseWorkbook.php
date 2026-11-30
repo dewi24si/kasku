@@ -82,23 +82,39 @@ final class ExpenseWorkbook
      */
     private function writeSection(Worksheet $sheet, array $section): void
     {
-        $reimbursement = $this->report->reimbursement;
+        self::writeExpenseSheet(
+            $sheet,
+            $this->report->title($section),
+            'ECF No. : '.$this->report->reimbursement->code,
+            $this->submittedAt(),
+            $this->report->periodLabel(),
+            $section['rows'],
+        );
+    }
 
+    /**
+     * Tulis satu sheet format EXPENSE kantor: judul, baris ECF/tanggal, periode, tabel NO. | URAIAN | TANGGAL | DEBET | KREDIT,
+     * lalu baris TOTAL dan SISA (rumus). Dipakai juga oleh rekap proyek tim (satu sheet per anggota).
+     *
+     * @param  list<array{number: int, description: string, date: Carbon|null, debit: int|null, credit: int|null}>  $rows
+     */
+    public static function writeExpenseSheet(Worksheet $sheet, string $title, string $referenceLine, Carbon $date, string $periodLabel, array $rows): void
+    {
         $sheet->mergeCells('A1:E1');
-        $this->text($sheet, 'A1', $this->report->title($section));
+        self::text($sheet, 'A1', $title);
         $sheet->getStyle('A1')->getFont()->setBold(true)->setSize(14);
         $sheet->getStyle('A1')->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
 
-        $this->text($sheet, 'A3', 'ECF No. : '.$reimbursement->code);
-        $this->text($sheet, 'D3', 'Date :');
+        self::text($sheet, 'A3', $referenceLine);
+        self::text($sheet, 'D3', 'Date :');
         $sheet->getStyle('D3')->getAlignment()->setHorizontal(Alignment::HORIZONTAL_RIGHT);
-        $sheet->setCellValueExplicit('E3', Date::dateTimeToExcel($this->submittedAt()->copy()->startOfDay()), DataType::TYPE_NUMERIC);
+        $sheet->setCellValueExplicit('E3', Date::dateTimeToExcel($date->copy()->startOfDay()), DataType::TYPE_NUMERIC);
         $sheet->getStyle('E3')->getNumberFormat()->setFormatCode(self::SUBMITTED_DATE_FORMAT);
         $sheet->getStyle('E3')->getAlignment()->setHorizontal(Alignment::HORIZONTAL_LEFT);
-        $this->text($sheet, 'A4', 'Periode : '.$this->report->periodLabel());
+        self::text($sheet, 'A4', 'Periode : '.$periodLabel);
 
         foreach (['A' => 'NO.', 'B' => 'URAIAN', 'C' => 'TANGGAL', 'D' => 'DEBET', 'E' => 'KREDIT'] as $column => $label) {
-            $this->text($sheet, $column.self::HEADER_ROW, $label);
+            self::text($sheet, $column.self::HEADER_ROW, $label);
         }
 
         $header = $sheet->getStyle('A'.self::HEADER_ROW.':E'.self::HEADER_ROW);
@@ -107,10 +123,10 @@ final class ExpenseWorkbook
 
         $row = self::FIRST_DATA_ROW;
 
-        foreach ($section['rows'] as $line) {
+        foreach ($rows as $line) {
             $sheet->setCellValueExplicit("A{$row}", $line['number'], DataType::TYPE_NUMERIC);
             $sheet->getStyle("A{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
-            $this->text($sheet, "B{$row}", $line['description']);
+            self::text($sheet, "B{$row}", $line['description']);
 
             if ($line['date'] !== null) {
                 $sheet->setCellValueExplicit("C{$row}", Date::dateTimeToExcel($line['date']->copy()->startOfDay()), DataType::TYPE_NUMERIC);
@@ -132,14 +148,14 @@ final class ExpenseWorkbook
         $balanceRow = $row + 1;
 
         $sheet->mergeCells("B{$totalRow}:C{$totalRow}");
-        $this->text($sheet, "B{$totalRow}", 'TOTAL');
+        self::text($sheet, "B{$totalRow}", 'TOTAL');
         foreach (['D', 'E'] as $column) {
             $formula = $lastDataRow >= self::FIRST_DATA_ROW ? "=SUM({$column}".self::FIRST_DATA_ROW.":{$column}{$lastDataRow})" : '=0';
             $sheet->setCellValueExplicit("{$column}{$totalRow}", $formula, DataType::TYPE_FORMULA);
         }
 
         $sheet->mergeCells("B{$balanceRow}:C{$balanceRow}");
-        $this->text($sheet, "B{$balanceRow}", 'SISA');
+        self::text($sheet, "B{$balanceRow}", 'SISA');
         $sheet->setCellValueExplicit("E{$balanceRow}", "=E{$totalRow}-D{$totalRow}", DataType::TYPE_FORMULA);
 
         $sheet->getStyle("B{$totalRow}:E{$balanceRow}")->getFont()->setBold(true);
@@ -160,7 +176,7 @@ final class ExpenseWorkbook
         return $this->report->reimbursement->submitted_at ?? Carbon::now();
     }
 
-    private function text(Worksheet $sheet, string $cell, string $value): void
+    private static function text(Worksheet $sheet, string $cell, string $value): void
     {
         $sheet->setCellValueExplicit($cell, $value, DataType::TYPE_STRING);
     }

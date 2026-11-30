@@ -88,7 +88,7 @@
                         <select wire:model.live="projectId" class="select w-full" @disabled($lockReason)>
                             <option value="">Tanpa proyek</option>
                             @foreach ($this->projects as $project)
-                                <option value="{{ $project->id }}">{{ $project->name }}{{ $project->is_active ? '' : ' (arsip)' }}</option>
+                                <option value="{{ $project->id }}">{{ $project->optionLabel() }}{{ $project->is_active ? '' : ' (arsip)' }}</option>
                             @endforeach
                         </select>
                         @if ($this->projects->isEmpty())

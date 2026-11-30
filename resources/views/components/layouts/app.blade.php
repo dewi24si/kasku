@@ -25,6 +25,10 @@
             ['route' => 'budget', 'label' => 'Budget', 'icon' => 'piggy-bank'],
             ['route' => 'profil', 'label' => 'Profil', 'icon' => 'user-round'],
         ];
+
+        if (auth()->user()?->isSuperAdmin()) {
+            $navigationItems[] = ['route' => 'admin.proyek', 'match' => 'admin.*', 'label' => 'Admin', 'icon' => 'shield-check'];
+        }
     @endphp
 
     <div
@@ -49,14 +53,15 @@
 
         <nav class="mt-8 flex flex-1 flex-col gap-1">
             @foreach ($navigationItems as $navigationItem)
+                @php $isCurrentNavigation = request()->routeIs($navigationItem['match'] ?? $navigationItem['route']); @endphp
                 <a
                     href="{{ route($navigationItem['route']) }}"
                     @class([
                         'relative flex items-center gap-3 rounded-field px-3 py-2.5 text-sm font-medium transition-colors',
-                        'bg-base-200 font-semibold text-primary before:absolute before:inset-y-1.5 before:-left-4 before:w-0.5 before:rounded-full before:bg-primary' => request()->routeIs($navigationItem['route']),
-                        'text-neutral hover:bg-base-200 hover:text-base-content' => ! request()->routeIs($navigationItem['route']),
+                        'bg-base-200 font-semibold text-primary before:absolute before:inset-y-1.5 before:-left-4 before:w-0.5 before:rounded-full before:bg-primary' => $isCurrentNavigation,
+                        'text-neutral hover:bg-base-200 hover:text-base-content' => ! $isCurrentNavigation,
                     ])
-                    @if (request()->routeIs($navigationItem['route'])) aria-current="page" @endif
+                    @if ($isCurrentNavigation) aria-current="page" @endif
                 >
                     <i data-lucide="{{ $navigationItem['icon'] }}" class="size-5"></i>
                     {{ $navigationItem['label'] }}
@@ -97,7 +102,7 @@
             </main>
 
             <nav class="dock z-30 border-t border-base-300 bg-base-100 lg:hidden" aria-label="Navigasi utama">
-                @foreach (collect($navigationItems)->reject(fn (array $item): bool => in_array($item['route'], ['riwayat', 'reimburse'], true)) as $dockItem)
+                @foreach (collect($navigationItems)->reject(fn (array $item): bool => in_array($item['route'], ['riwayat', 'reimburse', 'admin.proyek'], true)) as $dockItem)
                     <a
                         href="{{ route($dockItem['route']) }}"
                         @class([
