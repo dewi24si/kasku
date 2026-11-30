@@ -14,6 +14,7 @@
         fn (array $trx): int => $trx['type'] === 'pengeluaran' ? -$trx['amount'] : $trx['amount']
     );
     $isDeleted = ($attachment['action'] ?? null) === 'deleted';
+    $chatProjects ??= collect();
 @endphp
 
 <div class="w-full max-w-xs rounded-box border border-base-300 bg-base-100 p-4 md:max-w-sm">
@@ -24,13 +25,19 @@
 
     <div class="space-y-2.5">
         @foreach ($attachment['transactions'] as $trx)
-            @php $isExpense = $trx['type'] === 'pengeluaran'; @endphp
+            @php
+                $isExpense = $trx['type'] === 'pengeluaran';
+                $live = ($attachment['action'] ?? 'created') === 'created' ? ($cardTransactions ?? collect())->get($trx['id'] ?? 0) : null;
+                $projectName = $live ? $live->project?->name : ($trx['project']['name'] ?? null);
+                $isReimbursable = $live ? $live->is_reimbursable : ! empty($trx['is_reimbursable']);
+                $canQuickTag = $live && $live->type === \App\TransactionType::Pengeluaran && $live->reimburseLockReason() === null;
+            @endphp
             <div class="flex flex-nowrap items-center gap-3">
                 <x-category-icon :icon="$trx['category']['icon'] ?? null" />
                 <div class="min-w-0 flex-1">
                     <div class="flex items-baseline gap-2">
                         <p @class(['truncate text-sm font-medium', 'line-through text-neutral' => $isDeleted])>{{ $trx['description'] ?: ($trx['category']['name'] ?? '-') }}</p>
-                        @if (! empty($trx['is_reimbursable']))
+                        @if ($isReimbursable)
                             <x-reimburse-label />
                         @endif
                         <x-ledger-leader />
@@ -42,13 +49,42 @@
                         ])>{{ $isExpense ? '-' : '+' }}{{ $formatRupiah($trx['amount']) }}</p>
                     </div>
                     <p class="truncate text-xs text-neutral">
-                        {{ $trx['category']['name'] ?? '-' }} &middot; {{ \Illuminate\Support\Carbon::parse($trx['transaction_date'])->translatedFormat('d M Y') }}@if (! empty($trx['project']['name'])) &middot; {{ $trx['project']['name'] }}@endif
+                        {{ $trx['category']['name'] ?? '-' }} &middot; {{ \Illuminate\Support\Carbon::parse($trx['transaction_date'])->translatedFormat('d M Y') }}@if (filled($projectName)) &middot; <span class="font-medium text-base-content" data-card-project>{{ $projectName }}</span>@endif
                     </p>
                     @if (! empty($trx['receipt_items_count']))
                         <p class="mt-0.5 inline-flex items-center gap-1 text-xs text-neutral">
                             <i data-lucide="receipt" class="size-3"></i>
                             {{ $trx['receipt_items_count'] }} barang
                         </p>
+                    @endif
+
+                    @if ($canQuickTag && $live->project)
+                        <p class="mt-1.5 flex flex-wrap items-center gap-x-1 text-xs text-neutral" data-quick-tag="{{ $live->id }}">
+                            <i data-lucide="briefcase" class="size-3 text-primary"></i>
+                            <span>Masuk ke proyek <span class="font-medium text-base-content">{{ $live->project->name }}</span></span>
+                            &middot;
+                            <button type="button" wire:click="removeProject({{ $live->id }})" wire:loading.attr="disabled" class="link link-hover font-medium text-error">Batal</button>
+                        </p>
+                    @elseif ($canQuickTag && $chatProjects->isNotEmpty())
+                        <div class="mt-2" x-data="{ more: false }" data-quick-tag="{{ $live->id }}">
+                            <p class="mb-1 text-xs text-neutral">Masukkan ke proyek:</p>
+                            <div class="flex flex-wrap gap-1.5">
+                                @foreach ($chatProjects as $project)
+                                    <button
+                                        type="button"
+                                        wire:click="assignProject({{ $live->id }}, {{ $project->id }})"
+                                        wire:loading.attr="disabled"
+                                        @if ($loop->index >= \App\Livewire\Chat::QUICK_TAG_LIMIT) x-show="more" style="display: none" @endif
+                                        class="btn btn-xs h-auto min-h-7 max-w-full border-base-300 bg-base-100 py-1 font-medium text-base-content"
+                                    >
+                                        <span class="truncate">{{ $project->name }}</span>
+                                    </button>
+                                @endforeach
+                                @if ($chatProjects->count() > \App\Livewire\Chat::QUICK_TAG_LIMIT)
+                                    <button type="button" x-show="! more" x-on:click="more = true" class="btn btn-xs h-auto min-h-7 border-dashed border-base-300 bg-base-100 py-1 font-medium text-neutral">Lainnya&hellip;</button>
+                                @endif
+                            </div>
+                        </div>
                     @endif
                 </div>
             </div>

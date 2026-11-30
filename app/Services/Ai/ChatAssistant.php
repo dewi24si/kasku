@@ -7,6 +7,7 @@ use App\ChatRole;
 use App\Exceptions\ClaudeRequestException;
 use App\Models\AiFunctionLog;
 use App\Models\ChatMessage;
+use App\Models\Project;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Services\Ai\Contracts\RequiresConfirmation;
@@ -23,7 +24,11 @@ class ChatAssistant
         private FunctionRegistry $functionRegistry,
     ) {}
 
-    public function handle(User $user, string $text, ?UploadedFile $photo = null): void
+    /**
+     * $activeProject is the chat "mode proyek": it is stored on the user's message so tambah_transaksi
+     * can put new transactions from this message (including a receipt photo) into that project.
+     */
+    public function handle(User $user, string $text, ?UploadedFile $photo = null, ?Project $activeProject = null): void
     {
         $attachment = null;
 
@@ -32,13 +37,21 @@ class ChatAssistant
             $attachment = ['type' => 'receipt_photo', 'path' => $path];
         }
 
+        if ($activeProject) {
+            $attachment = [
+                ...($attachment ?? ['type' => 'project_mode']),
+                'project_id' => $activeProject->id,
+                'project_name' => $activeProject->name,
+            ];
+        }
+
         $userMessage = $user->chatMessages()->create([
             'role' => ChatRole::User,
             'content' => $text !== '' ? $text : 'Mengirim foto struk/bukti transaksi.',
             'attachment' => $attachment,
         ]);
 
-        $systemInstruction = $this->promptBuilder->build($user);
+        $systemInstruction = $this->promptBuilder->build($user, $activeProject);
         $messages = $this->buildMessages($user);
 
         if ($photo) {

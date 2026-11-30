@@ -48,6 +48,7 @@ class TambahTransaksiFunction implements AiFunction
             'items.*.transaction_date' => ['bail', 'required', 'date_format:Y-m-d', $this->notInFutureRule()],
             'items.*.reimbursable' => ['nullable', 'boolean'],
             'items.*.project_id' => ['nullable', ...$this->activeProjectRule($user)],
+            'items.*.pribadi' => ['nullable', 'boolean'],
             'items.*.receipt_items' => ['nullable', 'array', 'max:'.self::MAX_RECEIPT_ITEMS],
             'items.*.receipt_items.*.name' => ['required', 'string', 'max:100'],
             'items.*.receipt_items.*.quantity' => ['nullable', 'numeric', 'min:0', 'max:9999999'],
@@ -76,8 +77,16 @@ class TambahTransaksiFunction implements AiFunction
         $created = new Collection;
         $warnings = [];
         $receiptPath = $this->receiptPathOf($triggerMessage);
+        $modeProjectId = $this->modeProjectIdOf($user, $triggerMessage);
 
         foreach ($args['items'] as $item) {
+            $isPersonal = (bool) ($item['pribadi'] ?? false);
+            $item['project_id'] ??= $isPersonal ? null : $modeProjectId;
+
+            if ($isPersonal && ($item['project_id'] ?? null) === null) {
+                $item['reimbursable'] = false;
+            }
+
             $transaction = DB::transaction(function () use ($user, $item, $triggerMessage, $receiptPath): Transaction {
                 $transaction = Transaction::query()->create([
                     'user_id' => $user->id,
@@ -141,6 +150,21 @@ class TambahTransaksiFunction implements AiFunction
                 'warnings' => $warnings,
             ],
         );
+    }
+
+    /**
+     * Proyek "mode proyek" yang tersimpan di pesan pemicu. Dicek ulang di sini supaya proyek yang sudah
+     * diarsipkan atau bukan milik user tidak pernah terpasang.
+     */
+    private function modeProjectIdOf(User $user, ChatMessage $triggerMessage): ?int
+    {
+        $projectId = $triggerMessage->attachment['project_id'] ?? null;
+
+        if (! is_numeric($projectId)) {
+            return null;
+        }
+
+        return $user->projects()->active()->whereKey((int) $projectId)->value('id');
     }
 
     /**

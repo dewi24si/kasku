@@ -11,3 +11,5 @@
         <img src="{{ $photoUrl }}" alt="Foto struk" loading="lazy" class="max-h-52 w-full rounded-box object-cover border border-base-300">
     </div>
 @endif
+
+@include('livewire.chat.cards.project_mode', ['attachment' => $attachment])

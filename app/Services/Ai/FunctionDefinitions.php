@@ -31,6 +31,7 @@ class FunctionDefinitions
                                     'transaction_date' => ['type' => 'string', 'description' => 'Tanggal transaksi, format YYYY-MM-DD. Resolusikan kata relatif seperti "kemarin" menggunakan tanggal hari ini yang diberikan.'],
                                     'reimbursable' => ['type' => 'boolean', 'description' => 'Opsional, hanya untuk pengeluaran. Isi true kalau user memakai uang pribadi untuk keperluan kantor yang nanti diganti, misalnya menyebut "reimburse", "buat kantor", "ditalangin dulu", atau "nanti diganti kantor".'],
                                     'project_id' => ['type' => 'integer', 'description' => 'Opsional. ID proyek dari daftar proyek aktif yang diberikan, untuk pengeluaran maupun pemasukan proyek (uang pegangan, uang muka, kasbon, atau transfer dari kantor untuk proyek). Jangan mengarang id. Pengeluaran dengan proyek otomatis dianggap reimburse.'],
+                                    'pribadi' => ['type' => 'boolean', 'description' => 'Opsional, hanya saat mode proyek aktif. Isi true kalau user menandai transaksi ini sebagai pribadi (bukan untuk proyek), supaya tidak dimasukkan ke proyek aktif.'],
                                     'receipt_items' => [
                                         'type' => 'array',
                                         'description' => 'Opsional. Daftar barang di foto struk untuk transaksi ini. Isi HANYA kalau transaksi berasal dari foto struk dan barangnya terbaca jelas. Jangan mengarang barang. Maksimal 50 barang.',

@@ -8,6 +8,7 @@ use App\Models\RecurringTransaction;
 use App\Models\Transaction;
 use App\Models\User;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Str;
 
 class PromptBuilder
 {
@@ -16,8 +17,10 @@ class PromptBuilder
      */
     public const OFF_TOPIC_REPLY = 'Maaf, Kasku hanya bisa membantu soal keuanganmu, seperti mencatat transaksi, cek budget, atau ringkasan pengeluaran.';
 
-    public function build(User $user): string
+    public function build(User $user, ?Project $activeProject = null): string
     {
+        $projectModeRule = $this->projectModeRule($activeProject);
+
         $categories = Category::query()
             ->where(fn ($query) => $query->whereNull('user_id')->orWhere('user_id', $user->id))
             ->get(['id', 'name', 'type'])
@@ -97,7 +100,8 @@ class PromptBuilder
             - "Uang pegangan", "uang muka", "kasbon", "uang operasional proyek", atau uang yang "ditransfer kantor buat proyek X" adalah PEMASUKAN proyek: catat dengan tambah_transaksi type pemasukan dan project_id proyek itu (jangan isi reimbursable). Pemasukan proyek ini menjadi baris KREDIT di laporan reimburse, sedangkan pengeluaran proyek menjadi baris DEBET.
             - Kalau user menyebut proyek yang tidak ada di daftar proyek, jangan panggil fungsi. Tanyakan dulu dengan teks biasa, dan sarankan menambahkan proyeknya di halaman Reimburse. Kalau nama yang disebut cocok dengan lebih dari satu proyek, tanyakan proyek yang mana sebelum memanggil fungsi.
             - Contoh: "grab ke BPBD 45rb, reimburse proyek BPBD" berarti tambah_transaksi pengeluaran Transport 45000, reimbursable true, project_id proyek BPBD. "dapat uang muka proyek BPBD 1jt" berarti tambah_transaksi pemasukan 1000000 dengan project_id proyek BPBD. "dapat uang pegangan proyek Command Center 5jt" berarti pemasukan 5000000 dengan project_id proyek Command Center. "ditransfer kantor 2jt buat proyek CCTV" berarti pemasukan 2000000 dengan project_id proyek CCTV.
-            - Transaksi yang sudah masuk pengajuan reimburse (Diajukan/Sudah diganti) tidak bisa diubah nominal/proyeknya atau dihapus sampai pengajuannya dibatalkan di halaman Reimburse.
+            {$projectModeRule}
+            - Transaksi yang sudah masuk pengajuan reimburse (Diajukan/Selesai) tidak bisa diubah nominal/proyeknya atau dihapus sampai pengajuannya dibatalkan di halaman Reimburse.
             - Kalau user mengirim foto struk belanja atau screenshot bukti transfer/pembayaran, baca jumlah, tanggal, dan nama merchant dari gambar tersebut, lalu panggil tambah_transaksi. Kalau tanggal tidak terlihat jelas di gambar, gunakan tanggal hari ini. Kalau kategorinya tidak jelas, tanyakan dulu ke user.
 
             Aturan membaca foto struk/bukti bayar:
@@ -140,5 +144,20 @@ class PromptBuilder
             Daftar transaksi rutin bulanan milik user (id, type, amount, description, day_of_month, is_active):
             {$recurringTransactions->toJson()}
             PROMPT;
+    }
+
+    /**
+     * Aturan "mode proyek" untuk system prompt. Tanpa mode proyek, AI diberi tahu bahwa field pribadi tidak perlu diisi.
+     */
+    private function projectModeRule(?Project $activeProject): string
+    {
+        if ($activeProject === null) {
+            return '- Mode proyek tidak aktif. Jangan isi pribadi di tambah_transaksi.';
+        }
+
+        $name = Str::squish($activeProject->name);
+
+        return "- Mode proyek aktif: {$name} (id {$activeProject->id}). Semua transaksi baru dari pesan ini masuk ke proyek tersebut (pengeluaran otomatis reimburse, pemasukan sebagai uang masuk proyek), KECUALI pengguna menyebut proyek lain atau menandainya 'pribadi'. "
+            ."Isi project_id {$activeProject->id} di tambah_transaksi, termasuk untuk transaksi dari foto struk. Kalau pengguna menyebut proyek lain, pakai project_id proyek itu. Kalau pengguna menandai transaksi sebagai pribadi (misalnya \"pribadi\", \"bukan proyek\", \"uang sendiri\"), isi pribadi = true dan jangan isi project_id untuk transaksi itu.";
     }
 }

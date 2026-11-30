@@ -6,8 +6,11 @@ use App\AiFunctionStatus;
 use App\ChatRole;
 use App\Models\AiFunctionLog;
 use App\Models\ChatMessage;
+use App\Models\Project;
+use App\Models\Transaction;
 use App\Services\Ai\ChatAssistant;
 use App\Services\Ai\FunctionRegistry;
+use App\TransactionType;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\RateLimiter;
@@ -16,6 +19,7 @@ use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\Title;
 use Livewire\Attributes\Validate;
 use Livewire\Component;
@@ -55,6 +59,173 @@ class Chat extends Component
 
     #[Validate('nullable|image|max:5120')]
     public ?UploadedFile $photo = null;
+
+    /**
+     * Session key for the chat "mode proyek", so the chosen project survives a page reload.
+     */
+    public const ACTIVE_PROJECT_SESSION_KEY = 'chat.active_project_id';
+
+    /**
+     * Maximum project chips shown directly on a receipt card; the rest go behind "Lainnya…".
+     */
+    public const QUICK_TAG_LIMIT = 4;
+
+    /**
+     * Project for "mode proyek". Locked so the browser cannot swap it; only selectProject() changes it.
+     */
+    #[Locked]
+    public ?int $activeProjectId = null;
+
+    public function mount(): void
+    {
+        $this->activeProjectId = $this->findActiveProject(session(self::ACTIVE_PROJECT_SESSION_KEY))?->id;
+
+        if ($this->activeProjectId === null) {
+            session()->forget(self::ACTIVE_PROJECT_SESSION_KEY);
+        }
+    }
+
+    /**
+     * @return Collection<int, Project>
+     */
+    #[Computed]
+    public function projects(): Collection
+    {
+        return auth()->user()->projects()->active()->orderBy('name')->get(['id', 'name', 'code']);
+    }
+
+    #[Computed]
+    public function activeProject(): ?Project
+    {
+        return $this->findActiveProject($this->activeProjectId);
+    }
+
+    /**
+     * Live state of the transactions shown on "Dicatat" cards, keyed by id, so the quick project
+     * tags reflect the current project and lock instead of the snapshot stored in the chat message.
+     *
+     * @return Collection<int, Transaction>
+     */
+    #[Computed]
+    public function cardTransactions(): Collection
+    {
+        $ids = $this->messages
+            ->filter(fn (ChatMessage $message): bool => ($message->attachment['type'] ?? null) === 'transaction'
+                && ($message->attachment['action'] ?? 'created') === 'created')
+            ->flatMap(fn (ChatMessage $message): array => array_column($message->attachment['transactions'] ?? [], 'id'))
+            ->filter()
+            ->unique()
+            ->values();
+
+        if ($ids->isEmpty()) {
+            return new Collection;
+        }
+
+        return Transaction::query()
+            ->where('user_id', auth()->id())
+            ->whereKey($ids)
+            ->with(['project', 'reimbursement'])
+            ->get()
+            ->keyBy('id');
+    }
+
+    public function selectProject(int $projectId): void
+    {
+        $project = Project::query()->findOrFail($projectId);
+        $this->authorize('view', $project);
+
+        if (! $project->is_active) {
+            $this->dispatch('toast', message: "Proyek {$project->name} sudah diarsipkan. Aktifkan lagi di halaman Reimburse.", type: 'error');
+
+            return;
+        }
+
+        $this->activeProjectId = $project->id;
+        session([self::ACTIVE_PROJECT_SESSION_KEY => $project->id]);
+        unset($this->activeProject);
+    }
+
+    public function clearProject(): void
+    {
+        $this->activeProjectId = null;
+        session()->forget(self::ACTIVE_PROJECT_SESSION_KEY);
+        unset($this->activeProject);
+    }
+
+    /**
+     * Quick tag from a "Dicatat" card: put an expense into a project (and so mark it reimburse)
+     * with a plain Livewire action. No AI call and no chat quota is used.
+     */
+    public function assignProject(int $transactionId, int $projectId): void
+    {
+        $transaction = $this->taggableTransaction($transactionId);
+        $project = Project::query()->findOrFail($projectId);
+        $this->authorize('view', $project);
+
+        if ($transaction === null) {
+            return;
+        }
+
+        if (! $project->is_active) {
+            $this->dispatch('toast', message: "Proyek {$project->name} sudah diarsipkan.", type: 'error');
+
+            return;
+        }
+
+        $transaction->update(['project_id' => $project->id, 'is_reimbursable' => true]);
+        $this->afterQuickTag("Masuk ke proyek {$project->name} sebagai reimburse.");
+    }
+
+    public function removeProject(int $transactionId): void
+    {
+        $transaction = $this->taggableTransaction($transactionId);
+
+        if ($transaction === null) {
+            return;
+        }
+
+        $transaction->update(['project_id' => null, 'is_reimbursable' => false]);
+        $this->afterQuickTag('Transaksi dikeluarkan dari proyek.');
+    }
+
+    /**
+     * The user's own expense, still free to change. Returns null (with a toast) when it is locked by a report.
+     */
+    private function taggableTransaction(int $transactionId): ?Transaction
+    {
+        $transaction = Transaction::query()->with('reimbursement')->findOrFail($transactionId);
+        $this->authorize('update', $transaction);
+
+        if ($transaction->type !== TransactionType::Pengeluaran) {
+            $this->dispatch('toast', message: 'Hanya pengeluaran yang bisa dimasukkan ke proyek dari sini.', type: 'error');
+
+            return null;
+        }
+
+        if ($lockReason = $transaction->reimburseLockReason()) {
+            $this->dispatch('toast', message: $lockReason, type: 'error');
+
+            return null;
+        }
+
+        return $transaction;
+    }
+
+    private function afterQuickTag(string $message): void
+    {
+        unset($this->cardTransactions);
+        $this->dispatch('transaction-saved');
+        $this->dispatch('toast', message: $message, type: 'success');
+    }
+
+    private function findActiveProject(mixed $projectId): ?Project
+    {
+        if (! is_numeric($projectId)) {
+            return null;
+        }
+
+        return auth()->user()->projects()->active()->whereKey((int) $projectId)->first();
+    }
 
     /**
      * @return Collection<int, ChatMessage>
@@ -137,6 +308,15 @@ class Chat extends Component
             return;
         }
 
+        $project = $this->activeProject;
+
+        if ($this->activeProjectId !== null && $project === null) {
+            $this->clearProject();
+            $this->addError('message', 'Proyek yang dipilih sudah tidak aktif, jadi mode proyek dimatikan. Kirim ulang pesanmu atau pilih proyek lain.');
+
+            return;
+        }
+
         RateLimiter::hit($rateLimitKey, 60);
 
         $photo = $this->photo;
@@ -144,13 +324,13 @@ class Chat extends Component
         $this->photo = null;
 
         try {
-            app(ChatAssistant::class)->handle(auth()->user(), $text, $photo);
+            app(ChatAssistant::class)->handle(auth()->user(), $text, $photo, $project);
         } catch (Throwable $exception) {
             report($exception);
             $this->dispatch('toast', message: 'Terjadi kesalahan saat menghubungi AI. Silakan coba lagi.', type: 'error');
         }
 
-        unset($this->messages, $this->remainingDailyMessages);
+        unset($this->messages, $this->remainingDailyMessages, $this->cardTransactions);
         $this->dispatch('chat-message-added');
     }
 
@@ -229,7 +409,7 @@ class Chat extends Component
             'attachment' => $attachment,
         ]);
 
-        unset($this->messages);
+        unset($this->messages, $this->cardTransactions);
         $this->dispatch('chat-message-added');
     }
 
