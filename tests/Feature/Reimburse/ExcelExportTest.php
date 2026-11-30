@@ -162,19 +162,21 @@ class ExcelExportTest extends TestCase
         $this->assertSame(['Ringkasan', 'Pemasukan', 'Pengeluaran'], $spreadsheet->getSheetNames());
 
         $expenses = $spreadsheet->getSheetByName('Pengeluaran');
-        $this->assertSame(['No', 'Tanggal', 'Deskripsi', 'Kategori', 'Proyek', 'Sumber', 'Nominal'], $this->rowValues($expenses, 1, 7));
+        $this->assertSame(['No', 'Tanggal', 'Deskripsi', 'Kategori', 'Proyek', 'Lingkup', 'Sumber', 'Nominal'], $this->rowValues($expenses, 1, 8));
         $this->assertSame(2, $this->dataRowCount($expenses));
         $this->assertSame('Nasi padang', $expenses->getCell('C2')->getValue());
         $this->assertSame('BPBD', $expenses->getCell('E2')->getValue());
-        $this->assertSame('Chat', $expenses->getCell('F2')->getValue());
-        $this->assertEquals(40_000, $expenses->getCell('G4')->getCalculatedValue());
+        $this->assertSame('Proyek', $expenses->getCell('F2')->getValue());
+        $this->assertSame('Pribadi', $expenses->getCell('F3')->getValue());
+        $this->assertSame('Chat', $expenses->getCell('G2')->getValue());
+        $this->assertEquals(40_000, $expenses->getCell('H4')->getCalculatedValue());
         $this->assertSheetDoesNotContain($expenses, 'Gaji November');
         $this->assertSheetDoesNotContain($expenses, 'Bulan lalu');
         $this->assertSheetDoesNotContain($expenses, 'Punya orang lain');
 
         $incomes = $spreadsheet->getSheetByName('Pemasukan');
         $this->assertSame(1, $this->dataRowCount($incomes));
-        $this->assertSame('Rutin', $incomes->getCell('F2')->getValue());
+        $this->assertSame('Rutin', $incomes->getCell('G2')->getValue());
         $this->assertSheetDoesNotContain($incomes, 'Nasi padang');
 
         $summary = $spreadsheet->getSheetByName('Ringkasan');

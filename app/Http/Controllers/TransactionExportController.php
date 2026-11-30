@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Category;
 use App\Models\Transaction;
 use App\Services\Export\TransactionWorkbook;
+use App\TransactionScope;
 use App\TransactionType;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Database\Eloquent\Builder;
@@ -35,7 +36,7 @@ class TransactionExportController extends Controller
             $handle = fopen('php://output', 'w');
 
             fwrite($handle, "\xEF\xBB\xBF");
-            fputcsv($handle, ['Tanggal', 'Tipe', 'Kategori', 'Deskripsi', 'Jumlah (Rp)', 'Sumber'], ';');
+            fputcsv($handle, ['Tanggal', 'Tipe', 'Kategori', 'Deskripsi', 'Jumlah (Rp)', 'Sumber', 'Lingkup'], ';');
 
             $transactions->lazy()->each(function (Transaction $transaction) use ($handle): void {
                 fputcsv($handle, [
@@ -45,6 +46,7 @@ class TransactionExportController extends Controller
                     $this->sanitizeCell($transaction->description ?? ''),
                     $transaction->amount,
                     ucfirst($transaction->source->value),
+                    $transaction->scopeLabel(),
                 ], ';');
             });
 
@@ -122,7 +124,7 @@ class TransactionExportController extends Controller
     }
 
     /**
-     * @return array{search?: string|null, type?: string|null, category_id?: int|string|null, period?: string|null}
+     * @return array{search?: string|null, type?: string|null, category_id?: int|string|null, period?: string|null, scope?: string|null}
      */
     private function validatedFilters(Request $request): array
     {
@@ -133,11 +135,12 @@ class TransactionExportController extends Controller
             'type' => ['nullable', Rule::enum(TransactionType::class)],
             'category_id' => ['nullable', 'integer'],
             'period' => ['nullable', 'date_format:Y-m'],
+            'scope' => ['nullable', Rule::enum(TransactionScope::class)],
         ]);
     }
 
     /**
-     * @param  array{search?: string|null, type?: string|null, category_id?: int|string|null, period?: string|null}  $filters
+     * @param  array{search?: string|null, type?: string|null, category_id?: int|string|null, period?: string|null, scope?: string|null}  $filters
      * @return Builder<Transaction>
      */
     private function filteredQuery(Request $request, array $filters): Builder
@@ -151,7 +154,7 @@ class TransactionExportController extends Controller
     }
 
     /**
-     * @param  array{search?: string|null, type?: string|null, category_id?: int|string|null, period?: string|null}  $filters
+     * @param  array{search?: string|null, type?: string|null, category_id?: int|string|null, period?: string|null, scope?: string|null}  $filters
      * @return Collection<int, string>
      */
     private function filterLabels(Request $request, array $filters): Collection
@@ -172,6 +175,12 @@ class TransactionExportController extends Controller
                 ->find($filters['category_id']);
 
             $labels->push('Kategori: '.($category?->name ?? '-'));
+        }
+
+        $scope = TransactionScope::fromInput($filters['scope'] ?? null, TransactionScope::Semua);
+
+        if ($scope !== TransactionScope::Semua) {
+            $labels->push('Lingkup: '.$scope->label());
         }
 
         if (filled($filters['search'] ?? null)) {

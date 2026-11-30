@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\ReimburseStatus;
+use App\TransactionScope;
 use App\TransactionSource;
 use App\TransactionType;
 use BackedEnum;
@@ -79,10 +80,68 @@ class Transaction extends Model
     }
 
     /**
-     * Apply the transaction history filters (search, type, category, period).
+     * Transaksi proyek/reimburse (uang kantor): punya proyek, ditandai reimburse, atau transaksi penyelesaian
+     * pengajuan (penggantian kekurangan / pengembalian sisa). Satu-satunya tempat definisi ini ditulis.
      *
      * @param  Builder<self>  $query
-     * @param  array{search?: string|null, type?: string|null, category_id?: int|string|null, period?: string|null}  $filters
+     */
+    #[Scope]
+    protected function projectRelated(Builder $query): void
+    {
+        $query->where(fn (Builder $query) => $query
+            ->whereNotNull('project_id')
+            ->orWhere('is_reimbursable', true)
+            ->orWhere('reimbursement_role', self::ROLE_SETTLEMENT));
+    }
+
+    /**
+     * Transaksi keuangan pribadi: kebalikan persis dari projectRelated().
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function personal(Builder $query): void
+    {
+        $query->whereNull('project_id')
+            ->where('is_reimbursable', false)
+            ->where(fn (Builder $query) => $query
+                ->whereNull('reimbursement_role')
+                ->orWhere('reimbursement_role', '!=', self::ROLE_SETTLEMENT));
+    }
+
+    /**
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function inScope(Builder $query, TransactionScope $scope): void
+    {
+        match ($scope) {
+            TransactionScope::Pribadi => $query->personal(),
+            TransactionScope::Proyek => $query->projectRelated(),
+            TransactionScope::Semua => null,
+        };
+    }
+
+    /**
+     * Versi per-model dari scope projectRelated(), untuk transaksi yang sudah dimuat.
+     */
+    public function isProjectRelated(): bool
+    {
+        return $this->project_id !== null
+            || $this->is_reimbursable
+            || $this->reimbursement_role === self::ROLE_SETTLEMENT;
+    }
+
+    public function scopeLabel(): string
+    {
+        return ($this->isProjectRelated() ? TransactionScope::Proyek : TransactionScope::Pribadi)->label();
+    }
+
+    /**
+     * Apply the transaction history filters (search, type, category, period, scope).
+     *
+     * @param  Builder<self>  $query
+     * @param  array{search?: string|null, type?: string|null, category_id?: int|string|null, period?: string|null, scope?: string|null}  $filters
      */
     #[Scope]
     protected function filter(Builder $query, array $filters): void
@@ -91,8 +150,10 @@ class Transaction extends Model
         $type = $filters['type'] ?? null;
         $categoryId = $filters['category_id'] ?? null;
         $period = $filters['period'] ?? null;
+        $scope = TransactionScope::fromInput($filters['scope'] ?? null, TransactionScope::Semua);
 
         $query
+            ->inScope($scope)
             ->when(filled($search), fn (Builder $query) => $query->where('description', 'like', '%'.$search.'%'))
             ->when(filled($type), fn (Builder $query) => $query->where('type', $type))
             ->when(filled($categoryId), fn (Builder $query) => $query->where('category_id', $categoryId))

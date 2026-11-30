@@ -2,7 +2,7 @@
 
 <div class="w-full max-w-xs rounded-box border border-base-300 bg-base-100 p-4 md:max-w-sm">
     <div class="mb-3 flex items-center justify-between gap-2">
-        <p class="label-struk">Ringkasan &middot; {{ $attachment['period_label'] }}</p>
+        <p class="label-struk">Ringkasan{{ filled($attachment['scope_label'] ?? null) ? ' '.$attachment['scope_label'] : '' }} &middot; {{ $attachment['period_label'] }}</p>
         <i data-lucide="wallet" class="size-4 shrink-0 text-neutral"></i>
     </div>
 

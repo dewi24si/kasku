@@ -5,6 +5,27 @@ namespace App\Services\Ai;
 class FunctionDefinitions
 {
     /**
+     * Parameter lingkup untuk ringkasan, tampilkan_grafik, dan cek_budget.
+     *
+     * @var array<string, mixed>
+     */
+    private const SCOPE_PROPERTY = [
+        'type' => 'string',
+        'enum' => ['pribadi', 'proyek', 'semua'],
+        'description' => 'Opsional, default "pribadi" (keuangan pribadi saja, tanpa transaksi proyek/reimburse). Isi "proyek" kalau user bertanya soal pengeluaran/pemasukan proyek atau reimburse, atau "semua" kalau user minta termasuk proyek.',
+    ];
+
+    /**
+     * Filter satu proyek untuk ringkasan dan tampilkan_grafik.
+     *
+     * @var array<string, mixed>
+     */
+    private const PROJECT_FILTER_PROPERTY = [
+        'type' => 'integer',
+        'description' => 'Opsional. ID proyek dari daftar proyek, kalau user menanyakan satu proyek tertentu (otomatis lingkup proyek). Jangan mengarang id.',
+    ];
+
+    /**
      * Claude `tools` definitions for the 11 Kasku AI functions.
      *
      * @return array<int, array<string, mixed>>
@@ -106,11 +127,13 @@ class FunctionDefinitions
             ],
             [
                 'name' => 'ringkasan',
-                'description' => 'Menghitung total pemasukan, pengeluaran, dan saldo untuk satu periode bulan. Gunakan ketika user menanyakan ringkasan/rekap keuangan.',
+                'description' => 'Menghitung total pemasukan, pengeluaran, dan saldo untuk satu periode bulan. Gunakan ketika user menanyakan ringkasan/rekap keuangan. Default hanya keuangan pribadi (tanpa transaksi proyek/reimburse).',
                 'input_schema' => [
                     'type' => 'object',
                     'properties' => [
                         'period' => ['type' => 'string', 'description' => 'Format YYYY-MM.'],
+                        'scope' => self::SCOPE_PROPERTY,
+                        'project_id' => self::PROJECT_FILTER_PROPERTY,
                     ],
                     'required' => ['period'],
                 ],
@@ -124,6 +147,8 @@ class FunctionDefinitions
                         'period' => ['type' => 'string', 'description' => 'Format YYYY-MM.'],
                         'type' => ['type' => 'string', 'enum' => ['pemasukan', 'pengeluaran']],
                         'chart_type' => ['type' => 'string', 'enum' => ['pie', 'bar'], 'description' => 'Default pie.'],
+                        'scope' => self::SCOPE_PROPERTY,
+                        'project_id' => self::PROJECT_FILTER_PROPERTY,
                     ],
                     'required' => ['period', 'type'],
                 ],
@@ -144,12 +169,13 @@ class FunctionDefinitions
             ],
             [
                 'name' => 'cek_budget',
-                'description' => 'Memeriksa status pemakaian budget terhadap batas yang sudah ditetapkan. Gunakan ketika user menanyakan sisa/status budget.',
+                'description' => 'Memeriksa status pemakaian budget terhadap batas yang sudah ditetapkan. Gunakan ketika user menanyakan sisa/status budget. Pemakaian default dihitung dari pengeluaran pribadi saja.',
                 'input_schema' => [
                     'type' => 'object',
                     'properties' => [
                         'period' => ['type' => 'string', 'description' => 'Format YYYY-MM, default bulan ini.'],
                         'category_id' => ['type' => 'integer'],
+                        'scope' => self::SCOPE_PROPERTY,
                     ],
                 ],
             ],

@@ -4,6 +4,7 @@ namespace App\Livewire;
 
 use App\Models\Category;
 use App\Models\Transaction;
+use App\TransactionScope;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
 use Illuminate\View\View;
@@ -33,9 +34,16 @@ class TransactionHistory extends Component
     #[Url(except: '')]
     public string $period = '';
 
+    /**
+     * Lingkup: '' (semua), 'pribadi', atau 'proyek'.
+     */
+    #[Url(except: '')]
+    public string $scope = '';
+
     public function mount(): void
     {
         $this->categoryId = $this->normalizeCategoryId($this->categoryId);
+        $this->scope = $this->normalizeScope($this->scope);
     }
 
     public function updatedSearch(): void
@@ -59,16 +67,22 @@ class TransactionHistory extends Component
         $this->resetPage();
     }
 
+    public function updatedScope(): void
+    {
+        $this->scope = $this->normalizeScope($this->scope);
+        $this->resetPage();
+    }
+
     public function resetFilters(): void
     {
-        $this->reset(['search', 'type', 'categoryId', 'period']);
+        $this->reset(['search', 'type', 'categoryId', 'period', 'scope']);
         $this->resetPage();
     }
 
     #[Computed]
     public function hasActiveFilters(): bool
     {
-        return $this->search !== '' || $this->type !== '' || $this->categoryId !== '' || $this->period !== '';
+        return $this->search !== '' || $this->type !== '' || $this->categoryId !== '' || $this->period !== '' || $this->scope !== '';
     }
 
     /**
@@ -109,16 +123,25 @@ class TransactionHistory extends Component
     }
 
     /**
-     * @return array{search: string, type: string, category_id: ?int, period: string}
+     * @return array{search: string, type: string, category_id: ?int, period: string, scope: string}
      */
-    private function filters(): array
+    public function filters(): array
     {
         return [
             'search' => $this->search,
             'type' => $this->type,
             'category_id' => $this->selectedCategoryId(),
             'period' => $this->period,
+            'scope' => $this->normalizeScope($this->scope),
         ];
+    }
+
+    /**
+     * Hanya Pribadi/Proyek yang disimpan; nilai lain (termasuk "semua") berarti tanpa filter lingkup.
+     */
+    private function normalizeScope(string $scope): string
+    {
+        return in_array($scope, [TransactionScope::Pribadi->value, TransactionScope::Proyek->value], true) ? $scope : '';
     }
 
     /**

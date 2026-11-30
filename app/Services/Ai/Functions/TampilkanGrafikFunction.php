@@ -7,12 +7,16 @@ use App\Models\Transaction;
 use App\Models\User;
 use App\Services\Ai\AiFunctionResult;
 use App\Services\Ai\Contracts\AiFunction;
+use App\Services\Ai\Functions\Concerns\ScopesToUser;
+use App\TransactionScope;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 
 class TampilkanGrafikFunction implements AiFunction
 {
+    use ScopesToUser;
+
     public function name(): string
     {
         return 'tampilkan_grafik';
@@ -24,6 +28,8 @@ class TampilkanGrafikFunction implements AiFunction
             'period' => ['required', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
             'type' => ['required', Rule::in(['pemasukan', 'pengeluaran'])],
             'chart_type' => ['sometimes', 'nullable', Rule::in(['pie', 'bar'])],
+            'scope' => $this->transactionScopeRules(),
+            'project_id' => ['sometimes', 'nullable', ...$this->ownedProjectRule($user)],
         ];
     }
 
@@ -34,9 +40,13 @@ class TampilkanGrafikFunction implements AiFunction
         $period = $args['period'];
         [$year, $month] = explode('-', $period);
         $chartType = $args['chart_type'] ?? 'pie';
+        $scope = $this->transactionScopeFrom($args);
+        $scopeDescription = $this->transactionScopeDescription($user, $args, $scope);
 
         $breakdown = Transaction::query()
             ->where('user_id', $user->id)
+            ->inScope($scope)
+            ->when(! empty($args['project_id']), fn ($query) => $query->where('project_id', $args['project_id']))
             ->where('type', $args['type'])
             ->whereYear('transaction_date', $year)
             ->whereMonth('transaction_date', $month)
@@ -55,15 +65,17 @@ class TampilkanGrafikFunction implements AiFunction
         $typeLabel = $args['type'] === 'pemasukan' ? 'Pemasukan' : 'Pengeluaran';
 
         $message = $breakdown->isEmpty()
-            ? "Belum ada data {$typeLabel} untuk {$periodLabel}."
-            : "Grafik {$typeLabel} per kategori untuk {$periodLabel} siap dilihat.";
+            ? "Belum ada data {$typeLabel} {$scopeDescription} untuk {$periodLabel}."
+            : "Grafik {$typeLabel} {$scopeDescription} per kategori untuk {$periodLabel} siap dilihat.";
+        $scopeSuffix = $scope === TransactionScope::Pribadi ? '' : ' ('.$scopeDescription.')';
 
         return AiFunctionResult::success(
             message: $message,
             attachment: [
                 'type' => 'chart',
                 'chart_type' => $chartType,
-                'title' => "{$typeLabel} per Kategori - {$periodLabel}",
+                'title' => "{$typeLabel} per Kategori - {$periodLabel}{$scopeSuffix}",
+                'scope' => $scope->value,
                 'period' => $period,
                 'labels' => $breakdown->pluck('label')->all(),
                 'datasets' => [[
@@ -72,7 +84,7 @@ class TampilkanGrafikFunction implements AiFunction
                     'colors' => $breakdown->pluck('color')->all(),
                 ]],
             ],
-            logPayload: ['period' => $period, 'type' => $args['type'], 'categories' => $breakdown->count()],
+            logPayload: ['period' => $period, 'type' => $args['type'], 'scope' => $scope->value, 'categories' => $breakdown->count()],
         );
     }
 }

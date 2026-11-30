@@ -217,6 +217,7 @@ class SpendingInsights
     {
         $amounts = Transaction::query()
             ->where('user_id', $user->id)
+            ->personal()
             ->where('type', TransactionType::Pengeluaran)
             ->whereBetween('transaction_date', [$from->toDateString(), $to->toDateString()])
             ->pluck('amount')
@@ -262,6 +263,7 @@ class SpendingInsights
     {
         return Transaction::query()
             ->where('user_id', $user->id)
+            ->personal()
             ->where('type', TransactionType::Pengeluaran)
             ->whereBetween('transaction_date', [$from->toDateString(), $to->toDateString()])
             ->groupBy('category_id')
@@ -277,6 +279,7 @@ class SpendingInsights
     {
         $totals = Transaction::query()
             ->where('user_id', $user->id)
+            ->personal()
             ->whereBetween('transaction_date', [$from->toDateString(), $to->toDateString()])
             ->groupBy('type')
             ->selectRaw('type, SUM(amount) as total')

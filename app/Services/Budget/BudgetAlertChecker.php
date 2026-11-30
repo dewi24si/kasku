@@ -13,7 +13,8 @@ class BudgetAlertChecker
      */
     public function check(Transaction $transaction): ?array
     {
-        if ($transaction->type !== TransactionType::Pengeluaran) {
+        // Pengeluaran proyek/reimburse dibayar atau diganti kantor, jadi tidak memakai budget pribadi.
+        if ($transaction->type !== TransactionType::Pengeluaran || $transaction->isProjectRelated()) {
             return null;
         }
 
@@ -29,14 +30,8 @@ class BudgetAlertChecker
             return null;
         }
 
-        $spent = (int) Transaction::query()
-            ->where('user_id', $transaction->user_id)
-            ->where('category_id', $transaction->category_id)
-            ->where('type', TransactionType::Pengeluaran)
-            ->whereRaw("DATE_FORMAT(transaction_date, '%Y-%m') = ?", [$period])
-            ->sum('amount');
-
-        $percentage = $budget->amount > 0 ? round(($spent / $budget->amount) * 100, 1) : 0.0;
+        $spent = $budget->spentAmount();
+        $percentage = $budget->usagePercentage($spent);
 
         if ($percentage < $budget->alert_threshold) {
             return null;

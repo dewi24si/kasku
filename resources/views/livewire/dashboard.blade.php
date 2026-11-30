@@ -123,6 +123,11 @@
                 'rupiah mt-2 truncate text-4xl tracking-tight md:text-5xl',
                 'text-error' => $this->summary['saldo'] < 0,
             ])>{{ $formatRupiah($this->summary['saldo']) }}</p>
+            @if ($this->summary['dana_proyek'] > 0)
+                <p class="mt-1 text-xs text-neutral" data-project-funds>Termasuk dana proyek yang kamu pegang: <span class="rupiah">{{ $formatRupiah($this->summary['dana_proyek']) }}</span></p>
+            @elseif ($this->summary['dana_proyek'] < 0)
+                <p class="mt-1 text-xs text-neutral" data-project-funds>Talangan proyek yang belum diganti: <span class="rupiah">{{ $formatRupiah(abs($this->summary['dana_proyek'])) }}</span></p>
+            @endif
         </div>
 
         <dl class="mt-5 space-y-2 border-t border-base-300 pt-4 text-sm lg:mt-0 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-8">
@@ -148,7 +153,7 @@
                     Jumlah transaksi
                 </dt>
                 <x-ledger-leader />
-                <dd class="rupiah">{{ number_format($this->transactionsForPeriod->count(), 0, ',', '.') }}</dd>
+                <dd class="rupiah">{{ number_format($this->summary['jumlah'], 0, ',', '.') }}</dd>
             </div>
         </dl>
     </section>

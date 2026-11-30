@@ -118,20 +118,28 @@ class Dashboard extends Component
     }
 
     /**
-     * @return array{pemasukan: int, pengeluaran: int, saldo: int}
+     * Pemasukan, pengeluaran, dan jumlah transaksi hanya dari keuangan pribadi. Saldo tetap saldo kas sebenarnya
+     * (semua transaksi), dan selisihnya adalah dana proyek: pemasukan proyek dikurangi pengeluaran proyek
+     * (termasuk penyelesaiannya). Positif = uang kantor yang masih dipegang, negatif = talangan yang belum diganti.
+     *
+     * @return array{pemasukan: int, pengeluaran: int, jumlah: int, dana_proyek: int, saldo: int}
      */
     #[Computed]
     public function summary(): array
     {
-        $transactions = $this->transactionsForPeriod;
+        [$personal, $project] = $this->transactionsForPeriod->partition(fn (Transaction $transaction): bool => ! $transaction->isProjectRelated());
 
-        $pemasukan = (int) $transactions->where('type', TransactionType::Pemasukan)->sum('amount');
-        $pengeluaran = (int) $transactions->where('type', TransactionType::Pengeluaran)->sum('amount');
+        $pemasukan = (int) $personal->where('type', TransactionType::Pemasukan)->sum('amount');
+        $pengeluaran = (int) $personal->where('type', TransactionType::Pengeluaran)->sum('amount');
+        $projectFunds = (int) $project->where('type', TransactionType::Pemasukan)->sum('amount')
+            - (int) $project->where('type', TransactionType::Pengeluaran)->sum('amount');
 
         return [
             'pemasukan' => $pemasukan,
             'pengeluaran' => $pengeluaran,
-            'saldo' => $pemasukan - $pengeluaran,
+            'jumlah' => $personal->count(),
+            'dana_proyek' => $projectFunds,
+            'saldo' => $pemasukan - $pengeluaran + $projectFunds,
         ];
     }
 
@@ -151,6 +159,7 @@ class Dashboard extends Component
     public function expenseChart(): array
     {
         $breakdown = $this->transactionsForPeriod
+            ->reject(fn (Transaction $transaction): bool => $transaction->isProjectRelated())
             ->where('type', TransactionType::Pengeluaran)
             ->groupBy('category_id')
             ->map(fn (Collection $group): array => [

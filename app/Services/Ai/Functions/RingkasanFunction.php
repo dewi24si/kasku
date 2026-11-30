@@ -8,13 +8,14 @@ use App\Models\User;
 use App\Services\Ai\AiFunctionResult;
 use App\Services\Ai\Contracts\AiFunction;
 use App\Services\Ai\Functions\Concerns\FormatsTransactions;
+use App\Services\Ai\Functions\Concerns\ScopesToUser;
 use App\TransactionType;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Gate;
 
 class RingkasanFunction implements AiFunction
 {
-    use FormatsTransactions;
+    use FormatsTransactions, ScopesToUser;
 
     public function name(): string
     {
@@ -25,6 +26,8 @@ class RingkasanFunction implements AiFunction
     {
         return [
             'period' => ['required', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
+            'scope' => $this->transactionScopeRules(),
+            'project_id' => ['sometimes', 'nullable', ...$this->ownedProjectRule($user)],
         ];
     }
 
@@ -34,9 +37,13 @@ class RingkasanFunction implements AiFunction
 
         $period = $args['period'];
         [$year, $month] = explode('-', $period);
+        $scope = $this->transactionScopeFrom($args);
+        $scopeDescription = $this->transactionScopeDescription($user, $args, $scope);
 
         $transactions = Transaction::query()
             ->where('user_id', $user->id)
+            ->inScope($scope)
+            ->when(! empty($args['project_id']), fn ($query) => $query->where('project_id', $args['project_id']))
             ->whereYear('transaction_date', $year)
             ->whereMonth('transaction_date', $month)
             ->with('category')
@@ -65,7 +72,7 @@ class RingkasanFunction implements AiFunction
 
         $periodLabel = Carbon::createFromFormat('Y-m-d', "{$period}-01")->translatedFormat('F Y');
 
-        $message = "Ringkasan {$periodLabel}: pemasukan ".$this->formatRupiah($totalPemasukan).', pengeluaran '.$this->formatRupiah($totalPengeluaran).', saldo '.$this->formatRupiah($saldo).'.';
+        $message = "Ringkasan {$scopeDescription} {$periodLabel}: pemasukan ".$this->formatRupiah($totalPemasukan).', pengeluaran '.$this->formatRupiah($totalPengeluaran).', saldo '.$this->formatRupiah($saldo).'.';
 
         return AiFunctionResult::success(
             message: $message,
@@ -73,12 +80,14 @@ class RingkasanFunction implements AiFunction
                 'type' => 'summary',
                 'period' => $period,
                 'period_label' => $periodLabel,
+                'scope' => $scope->value,
+                'scope_label' => $scopeDescription,
                 'total_pemasukan' => $totalPemasukan,
                 'total_pengeluaran' => $totalPengeluaran,
                 'saldo' => $saldo,
                 'breakdown' => $breakdown,
             ],
-            logPayload: ['period' => $period, 'saldo' => $saldo],
+            logPayload: ['period' => $period, 'scope' => $scope->value, 'project_id' => $args['project_id'] ?? null, 'saldo' => $saldo],
         );
     }
 }

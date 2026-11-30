@@ -41,15 +41,23 @@
                 $monthOptions->put($period, \Illuminate\Support\Carbon::createFromFormat('Y-m-d', $period.'-01')->translatedFormat('F Y'));
             }
         @endphp
-        <select wire:model.live="period" class="select select-sm w-full lg:w-44" aria-label="Filter bulan">
-            <option value="">Semua periode</option>
-            @foreach ($monthOptions as $monthValue => $monthLabel)
-                <option value="{{ $monthValue }}">{{ $monthLabel }}</option>
-            @endforeach
-        </select>
+        <div class="grid grid-cols-2 gap-2 lg:flex">
+            <select wire:model.live="period" class="select select-sm w-full lg:w-44" aria-label="Filter bulan">
+                <option value="">Semua periode</option>
+                @foreach ($monthOptions as $monthValue => $monthLabel)
+                    <option value="{{ $monthValue }}">{{ $monthLabel }}</option>
+                @endforeach
+            </select>
+
+            <select wire:model.live="scope" class="select select-sm w-full lg:w-40" aria-label="Filter lingkup">
+                <option value="">Lingkup: Semua</option>
+                <option value="{{ \App\TransactionScope::Pribadi->value }}">Lingkup: Pribadi</option>
+                <option value="{{ \App\TransactionScope::Proyek->value }}">Lingkup: Proyek</option>
+            </select>
+        </div>
 
         @php
-            $exportFilters = array_filter(['search' => $search, 'type' => $type, 'category_id' => $this->selectedCategoryId(), 'period' => $period], 'filled');
+            $exportFilters = array_filter($this->filters(), 'filled');
         @endphp
         <div>
             <p class="mb-1.5 text-xs text-neutral lg:hidden">

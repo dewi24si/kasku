@@ -81,9 +81,9 @@ final class TransactionWorkbook
      */
     private function writeTransactions(SheetWriter $sheet, Collection $transactions): void
     {
-        $sheet->header(['No', 'Tanggal', 'Deskripsi', 'Kategori', 'Proyek', 'Sumber', 'Nominal']);
+        $sheet->header(['No', 'Tanggal', 'Deskripsi', 'Kategori', 'Proyek', 'Lingkup', 'Sumber', 'Nominal']);
         $firstDataRow = $sheet->currentRow();
-        $types = [SheetWriter::NUMBER, SheetWriter::DATE, SheetWriter::TEXT, SheetWriter::TEXT, SheetWriter::TEXT, SheetWriter::TEXT, SheetWriter::MONEY];
+        $types = [SheetWriter::NUMBER, SheetWriter::DATE, SheetWriter::TEXT, SheetWriter::TEXT, SheetWriter::TEXT, SheetWriter::TEXT, SheetWriter::TEXT, SheetWriter::MONEY];
 
         foreach ($transactions as $index => $transaction) {
             $sheet->row([
@@ -92,12 +92,13 @@ final class TransactionWorkbook
                 $transaction->description ?: '-',
                 $transaction->category?->name ?? '-',
                 $transaction->project?->name ?? '-',
+                $transaction->scopeLabel(),
                 $this->sourceLabel($transaction->source),
                 $transaction->amount,
             ], $types);
         }
 
-        $sheet->sumRow('Total', 6, 7, $firstDataRow);
+        $sheet->sumRow('Total', 7, 8, $firstDataRow);
         $sheet->finish();
     }
 

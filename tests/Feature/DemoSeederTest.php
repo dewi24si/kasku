@@ -60,24 +60,16 @@ class DemoSeederTest extends TestCase
         $this->assertSame(12, ChatMessage::query()->where('user_id', $demo->id)->count());
     }
 
-    public function test_at_least_one_budget_is_past_its_alert_threshold_and_others_are_safe(): void
+    #[DataProvider('demoDates')]
+    public function test_at_least_one_budget_is_past_its_alert_threshold_and_others_are_safe(string $now): void
     {
-        $this->travelTo('2026-11-20 10:00:00');
+        $this->travelTo($now);
 
         $this->seed(DemoSeeder::class);
 
         $demo = User::query()->where('email', DemoSeeder::DEMO_EMAIL)->firstOrFail();
         $usage = Budget::query()->where('user_id', $demo->id)->with('category')->get()
-            ->mapWithKeys(function (Budget $budget) use ($demo): array {
-                $spent = Transaction::query()
-                    ->where('user_id', $demo->id)
-                    ->where('category_id', $budget->category_id)
-                    ->where('type', TransactionType::Pengeluaran)
-                    ->whereBetween('transaction_date', ['2026-11-01', '2026-11-30'])
-                    ->sum('amount');
-
-                return [$budget->category->name => $spent / $budget->amount * 100];
-            });
+            ->mapWithKeys(fn (Budget $budget): array => [$budget->category->name => $budget->usagePercentage($budget->spentAmount())]);
 
         $this->assertGreaterThanOrEqual(80, $usage['Belanja']);
         $this->assertLessThan(80, $usage['Makan & Minum']);
@@ -371,6 +363,7 @@ class DemoSeederTest extends TestCase
 
         $this->assertTrue($messages->contains(fn (string $message): bool => str_starts_with($message, 'Budget Belanja bulan ini')));
         $this->assertTrue($messages->contains(fn (string $message): bool => str_contains($message, '7 hari terakhir naik')));
+        $this->assertFalse($messages->contains(fn (string $message): bool => str_contains($message, 'melebihi pemasukanmu')));
     }
 
     /**

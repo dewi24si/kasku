@@ -176,6 +176,9 @@ class DemoSeeder extends Seeder
                 $this->income($user, $date, 'Uang Saku', 'Uang saku bulanan dari orang tua', 3_000_000, TransactionSource::Manual);
                 $this->expense($user, $date, 'Tagihan', 'Bayar kos bulanan', 800_000, TransactionSource::Manual);
                 break;
+            case 3:
+                $this->income($user, $date, 'Gaji', 'Uang saku magang dari kantor', 1_500_000, TransactionSource::Manual);
+                break;
             case 5:
                 $this->expense($user, $date, 'Tagihan', 'Paket internet bulanan', 100_000);
                 break;
@@ -197,9 +200,6 @@ class DemoSeeder extends Seeder
                 if ($date->format('Y-m') === $middleMonth) {
                     $this->income($user, $date, 'Bonus', 'Hadiah juara lomba esai', 300_000, TransactionSource::Manual);
                 }
-                break;
-            case 25:
-                $this->income($user, $date, 'Gaji', 'Uang saku magang dari kantor', 1_000_000, TransactionSource::Manual);
                 break;
             case 26:
                 if ($date->month % 2 === 0) {
@@ -576,6 +576,7 @@ class DemoSeeder extends Seeder
         $period = $today->format('Y-m');
         $spentPerCategory = Transaction::query()
             ->where('user_id', $user->id)
+            ->personal()
             ->where('type', TransactionType::Pengeluaran)
             ->whereBetween('transaction_date', [$today->copy()->startOfMonth()->toDateString(), $today->toDateString()])
             ->selectRaw('category_id, SUM(amount) as total')

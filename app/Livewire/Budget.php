@@ -4,7 +4,6 @@ namespace App\Livewire;
 
 use App\Models\Budget as BudgetModel;
 use App\Models\Category;
-use App\Models\Transaction;
 use App\TransactionType;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -97,14 +96,8 @@ class Budget extends Component
             ->with('category')
             ->get()
             ->map(function (BudgetModel $budget): array {
-                $spent = (int) Transaction::query()
-                    ->where('user_id', $budget->user_id)
-                    ->where('category_id', $budget->category_id)
-                    ->where('type', TransactionType::Pengeluaran)
-                    ->whereRaw("DATE_FORMAT(transaction_date, '%Y-%m') = ?", [$this->period])
-                    ->sum('amount');
-
-                $percentage = $budget->amount > 0 ? round(($spent / $budget->amount) * 100, 1) : 0.0;
+                $spent = $budget->spentAmount();
+                $percentage = $budget->usagePercentage($spent);
 
                 return [
                     'id' => $budget->id,

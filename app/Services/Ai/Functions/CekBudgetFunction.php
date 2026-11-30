@@ -4,11 +4,11 @@ namespace App\Services\Ai\Functions;
 
 use App\Models\Budget;
 use App\Models\ChatMessage;
-use App\Models\Transaction;
 use App\Models\User;
 use App\Services\Ai\AiFunctionResult;
 use App\Services\Ai\Contracts\AiFunction;
 use App\Services\Ai\Functions\Concerns\ScopesToUser;
+use App\TransactionScope;
 use App\TransactionType;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Gate;
@@ -27,6 +27,7 @@ class CekBudgetFunction implements AiFunction
         return [
             'period' => ['sometimes', 'nullable', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
             'category_id' => ['sometimes', 'nullable', ...$this->categoryRule($user, TransactionType::Pengeluaran->value)],
+            'scope' => $this->transactionScopeRules(),
         ];
     }
 
@@ -35,6 +36,7 @@ class CekBudgetFunction implements AiFunction
         Gate::forUser($user)->authorize('viewAny', Budget::class);
 
         $period = $args['period'] ?? Carbon::today()->format('Y-m');
+        $scope = $this->transactionScopeFrom($args);
 
         $budgets = Budget::query()
             ->where('user_id', $user->id)
@@ -51,15 +53,9 @@ class CekBudgetFunction implements AiFunction
             );
         }
 
-        $rows = $budgets->map(function (Budget $budget) use ($period) {
-            $spent = (int) Transaction::query()
-                ->where('user_id', $budget->user_id)
-                ->where('category_id', $budget->category_id)
-                ->where('type', TransactionType::Pengeluaran)
-                ->whereRaw("DATE_FORMAT(transaction_date, '%Y-%m') = ?", [$period])
-                ->sum('amount');
-
-            $percentage = $budget->amount > 0 ? round(($spent / $budget->amount) * 100, 1) : 0.0;
+        $rows = $budgets->map(function (Budget $budget) use ($scope) {
+            $spent = $budget->spentAmount($scope);
+            $percentage = $budget->usagePercentage($spent);
 
             return [
                 'category' => $budget->category->name,
@@ -77,14 +73,19 @@ class CekBudgetFunction implements AiFunction
             ? "Peringatan: {$warningCount} dari {$rows->count()} budget sudah melewati batas peringatan."
             : "Semua budget ({$rows->count()}) masih aman.";
 
+        if ($scope !== TransactionScope::Pribadi) {
+            $message .= ' Pemakaian dihitung dari transaksi '.mb_strtolower($scope->label()).($scope === TransactionScope::Semua ? ' (termasuk proyek).' : '.');
+        }
+
         return AiFunctionResult::success(
             message: $message,
             attachment: [
                 'type' => 'budget',
                 'action' => 'check',
                 'budgets' => $rows->all(),
+                'scope' => $scope->value,
             ],
-            logPayload: ['period' => $period, 'count' => $rows->count(), 'warnings' => $warningCount],
+            logPayload: ['period' => $period, 'scope' => $scope->value, 'count' => $rows->count(), 'warnings' => $warningCount],
         );
     }
 }
