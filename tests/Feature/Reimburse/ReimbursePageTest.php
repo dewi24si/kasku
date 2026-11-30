@@ -52,6 +52,28 @@ class ReimbursePageTest extends TestCase
             ->assertDontSee('Taksi orang lain');
     }
 
+    /**
+     * .card-body daisyUI memberi flex-grow ke setiap <p>, jadi label dan nominal di baris buku kas wajib grow-0
+     * supaya subtotal proyek dan nominal transaksi rata kanan di garis yang sama.
+     */
+    public function test_unsubmitted_ledger_rows_keep_amounts_flush_right_without_shadow(): void
+    {
+        $user = User::factory()->create();
+        $project = Project::factory()->for($user)->create(['name' => 'Command Center Lanud']);
+        Transaction::factory()->for($user)->reimbursable()->create(['project_id' => $project->id, 'amount' => 72000]);
+
+        $response = $this->actingAs($user)->get(route('reimburse'))->assertOk();
+
+        $response->assertSee('<p class="label-struk min-w-0 grow-0 truncate">', false);
+        $response->assertSee('<p class="rupiah shrink-0 grow-0 text-right text-xs font-semibold">', false);
+        $response->assertSee('<p class="min-w-0 grow-0 truncate text-sm font-medium">', false);
+        $response->assertSee('<p class="rupiah shrink-0 grow-0 text-right text-sm text-error">', false);
+        $response->assertSee('data-selected-summary class="sticky bottom-16 z-10 flex items-center justify-between gap-3 border-t border-base-300 bg-base-100 py-3 lg:bottom-4 lg:rounded-box lg:border lg:px-4"', false);
+
+        $main = str($response->getContent())->after('<main')->before('</main>');
+        $this->assertStringNotContainsString('shadow', (string) $main);
+    }
+
     public function test_sidebar_links_to_reimburse_page(): void
     {
         $user = User::factory()->create();
@@ -441,7 +463,7 @@ class ReimbursePageTest extends TestCase
         Livewire::actingAs($user)->test(Profile::class)
             ->set('companyName', 'PT Maju Bersama')
             ->set('position', 'Staf IT')
-            ->set('supervisorName', 'Budi Santoso')
+            ->set('supervisorName', 'Bapak Pembimbing')
             ->call('updateReimburseProfile')
             ->assertHasNoErrors()
             ->assertDispatched('toast', type: 'success');
@@ -449,7 +471,7 @@ class ReimbursePageTest extends TestCase
         $user->refresh();
         $this->assertSame('PT Maju Bersama', $user->company_name);
         $this->assertSame('Staf IT', $user->position);
-        $this->assertSame('Budi Santoso', $user->supervisor_name);
+        $this->assertSame('Bapak Pembimbing', $user->supervisor_name);
 
         Livewire::actingAs($user)->test(Profile::class)
             ->assertSet('companyName', 'PT Maju Bersama')

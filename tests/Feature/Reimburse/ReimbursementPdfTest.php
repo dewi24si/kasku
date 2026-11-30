@@ -55,7 +55,7 @@ class ReimbursementPdfTest extends TestCase
 
         $this->assertStringContainsString('LAPORAN REIMBURSE', $html);
         $this->assertStringContainsString('RB-202611-001', $html);
-        $this->assertStringContainsString('Dewi Mega', $html);
+        $this->assertStringContainsString('Pengguna Contoh', $html);
         $this->assertStringContainsString('Staf IT', $html);
         $this->assertStringContainsString('PT Maju Bersama', $html);
         $this->assertStringContainsString('<th>PROYEK</th>', $html);
@@ -67,7 +67,7 @@ class ReimbursementPdfTest extends TestCase
         $this->assertStringContainsString('Delapan puluh tujuh ribu lima ratus rupiah', $html);
         $this->assertStringContainsString('Diajukan oleh', $html);
         $this->assertStringContainsString('Disetujui oleh', $html);
-        $this->assertStringContainsString('Budi Santoso', $html);
+        $this->assertStringContainsString('Bapak Pembimbing', $html);
         $this->assertStringNotContainsString($user->email, $html);
         $this->assertLessThan(strpos($html, 'Subtotal Dinas PU'), strpos($html, 'Subtotal BPBD'));
     }
@@ -155,10 +155,10 @@ class ReimbursementPdfTest extends TestCase
     {
         $this->travelTo('2026-11-20 09:00:00');
         $user = User::factory()->create([
-            'name' => 'Dewi Mega',
+            'name' => 'Pengguna Contoh',
             'position' => 'Staf IT',
             'company_name' => 'PT Maju Bersama',
-            'supervisor_name' => 'Budi Santoso',
+            'supervisor_name' => 'Bapak Pembimbing',
         ]);
         $category = Category::factory()->for($user)->create(['type' => TransactionType::Pengeluaran, 'name' => 'Transport']);
         $bpbd = Project::factory()->for($user)->create(['name' => 'BPBD']);

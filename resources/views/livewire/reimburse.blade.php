@@ -89,24 +89,25 @@
                     <div class="space-y-4">
                         @foreach ($this->unsubmittedGroups as $group)
                             <div wire:key="group-{{ $group['project']?->id ?? 'tanpa' }}">
-                                <div class="mb-1.5 flex items-baseline gap-2 border-b border-base-300 pb-1.5">
-                                    <p class="label-struk truncate">{{ $group['project']?->name ?? 'Tanpa proyek' }}</p>
+                                {{-- grow-0: .card-body daisyUI memberi flex-grow ke semua <p>, sehingga nominal tidak rata kanan. --}}
+                                <div class="mb-1.5 flex w-full items-baseline gap-2 border-b border-base-300 pb-1.5">
+                                    <p class="label-struk min-w-0 grow-0 truncate">{{ $group['project']?->name ?? 'Tanpa proyek' }}</p>
                                     <x-ledger-leader />
-                                    <p class="rupiah shrink-0 text-xs font-semibold">{{ $formatRupiah($group['subtotal']) }}</p>
+                                    <p class="rupiah shrink-0 grow-0 text-right text-xs font-semibold">{{ $formatRupiah($group['subtotal']) }}</p>
                                 </div>
 
                                 <div class="divide-y divide-base-300">
                                     @foreach ($group['transactions'] as $transaction)
                                         <label wire:key="unsubmitted-{{ $transaction->id }}" class="flex cursor-pointer items-center gap-3 py-2.5 hover:bg-base-200/60">
-                                            <input type="checkbox" wire:model.live="selectedTransactionIds" value="{{ $transaction->id }}" class="checkbox checkbox-primary checkbox-sm" aria-label="Pilih {{ $transaction->description ?: $transaction->category->name }}">
+                                            <input type="checkbox" wire:model.live="selectedTransactionIds" value="{{ $transaction->id }}" class="checkbox checkbox-primary checkbox-sm shrink-0" aria-label="Pilih {{ $transaction->description ?: $transaction->category->name }}">
                                             <div class="min-w-0 flex-1">
-                                                <div class="flex items-baseline gap-2">
-                                                    <p class="truncate text-sm font-medium">{{ $transaction->description ?: $transaction->category->name }}</p>
+                                                <div class="flex w-full items-baseline gap-2">
+                                                    <p class="min-w-0 grow-0 truncate text-sm font-medium">{{ $transaction->description ?: $transaction->category->name }}</p>
                                                     @if ($transaction->hasReceiptPhoto())
                                                         <x-receipt-indicator />
                                                     @endif
                                                     <x-ledger-leader />
-                                                    <p class="rupiah shrink-0 text-sm text-error">-{{ $formatRupiah($transaction->amount) }}</p>
+                                                    <p class="rupiah shrink-0 grow-0 text-right text-sm text-error">-{{ $formatRupiah($transaction->amount) }}</p>
                                                 </div>
                                                 <p class="truncate text-xs text-neutral">
                                                     {{ $transaction->category->name }} &middot; {{ $transaction->transaction_date->translatedFormat('d M Y') }}
@@ -119,7 +120,8 @@
                         @endforeach
                     </div>
 
-                    <div class="sticky bottom-20 z-10 -mx-2 flex items-center justify-between gap-3 rounded-field border border-base-300 bg-base-100 p-3 shadow-sm lg:bottom-4">
+                    {{-- Gaya Buku Kas tanpa bayangan: di HP menempel di atas dock dengan border-t saja, di desktop berupa kotak bergaris. --}}
+                    <div data-selected-summary class="sticky bottom-16 z-10 flex items-center justify-between gap-3 border-t border-base-300 bg-base-100 py-3 lg:bottom-4 lg:rounded-box lg:border lg:px-4">
                         <div class="min-w-0">
                             <p class="label-struk">Dipilih &middot; {{ $selected['count'] }}</p>
                             <p class="rupiah font-semibold">{{ $formatRupiah($selected['total']) }}</p>
@@ -247,9 +249,9 @@
                                     </p>
 
                                     <div class="mt-1 flex items-baseline gap-2 text-sm">
-                                        <p class="text-neutral">{{ $history['count'] }} transaksi</p>
+                                        <p class="shrink-0 grow-0 text-neutral">{{ $history['count'] }} transaksi</p>
                                         <x-ledger-leader />
-                                        <p class="rupiah shrink-0 font-semibold">{{ $formatRupiah($history['total']) }}</p>
+                                        <p class="rupiah shrink-0 grow-0 text-right font-semibold">{{ $formatRupiah($history['total']) }}</p>
                                     </div>
 
                                     @if ($isCancelled)
@@ -326,7 +328,7 @@
                 <form wire:submit="saveProject" class="space-y-3">
                     <fieldset class="fieldset">
                         <legend class="fieldset-legend">Nama proyek</legend>
-                        <input type="text" wire:model="projectName" maxlength="100" class="input w-full" placeholder="BPBD">
+                        <input type="text" wire:model="projectName" maxlength="100" class="input w-full" placeholder="Command Center Lanud">
                         @error('projectName')
                             <p class="fieldset-label text-error">{{ $message }}</p>
                         @enderror
@@ -334,7 +336,7 @@
 
                     <fieldset class="fieldset">
                         <legend class="fieldset-legend">Client (opsional)</legend>
-                        <input type="text" wire:model="projectClient" maxlength="100" class="input w-full" placeholder="BPBD Provinsi Riau">
+                        <input type="text" wire:model="projectClient" maxlength="100" class="input w-full" placeholder="Nama klien">
                         @error('projectClient')
                             <p class="fieldset-label text-error">{{ $message }}</p>
                         @enderror
@@ -342,7 +344,7 @@
 
                     <fieldset class="fieldset">
                         <legend class="fieldset-legend">Kode proyek kantor (opsional)</legend>
-                        <input type="text" wire:model="projectCode" maxlength="50" class="input w-full" placeholder="PRJ-2026-07">
+                        <input type="text" wire:model="projectCode" maxlength="50" class="input w-full" placeholder="DEMO-01">
                         @error('projectCode')
                             <p class="fieldset-label text-error">{{ $message }}</p>
                         @enderror

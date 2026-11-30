@@ -105,9 +105,9 @@ class DemoSeeder extends Seeder
             [
                 'name' => 'Demo Kasku',
                 'password' => $password,
-                'company_name' => 'PT Cipta Solusi Digital',
-                'position' => 'Staf Implementasi Sistem',
-                'supervisor_name' => 'Rina Wulandari',
+                'company_name' => 'PT Contoh Teknologi',
+                'position' => 'Staf IT (Magang)',
+                'supervisor_name' => 'Bapak Pembimbing',
             ],
         );
         $user->forceFill(['email_verified_at' => now(), 'onboarding_dismissed_at' => now()])->save();
@@ -253,42 +253,69 @@ class DemoSeeder extends Seeder
     }
 
     /**
-     * Data reimburse kantor: dua proyek, uang muka proyek, pengeluaran reimburse di dua proyek, dan satu pengajuan
-     * bulan lalu yang sudah diganti kantor per proyek
-     * (didahului satu pengajuan yang dibatalkan). Pengeluaran bulan ini sengaja belum diajukan supaya halaman Reimburse terisi.
+     * Data reimburse kantor bernuansa proyek instalasi sistem untuk klien TNI AU. SEMUA FIKTIF (repo publik):
+     * tidak memakai nama proyek, satuan/pangkalan, orang, atau kode proyek sungguhan.
+     *
+     * Isi: tiga proyek (satu diarsipkan), uang muka survei, satu pengajuan bulan lalu yang dibatalkan lalu
+     * diajukan ulang lengkap dan sudah diganti per proyek, serta empat pengeluaran bulan ini yang belum diajukan.
      */
     private function seedReimburse(User $user, Carbon $today): void
     {
-        $bpbd = Project::query()->create(['user_id' => $user->id, 'name' => 'BPBD Riau', 'client' => 'BPBD Provinsi Riau', 'code' => 'PRJ-2026-07']);
-        $kominfo = Project::query()->create(['user_id' => $user->id, 'name' => 'Diskominfo', 'client' => 'Diskominfo Pekanbaru', 'code' => 'PRJ-2026-11']);
+        $commandCenter = $this->demoProject($user, 'Command Center Lanud', 'DEMO-AU-01');
+        $cctv = $this->demoProject($user, 'Integrasi CCTV Hanggar', 'DEMO-AU-02');
+        $serverRoom = $this->demoProject($user, 'Pemeliharaan Ruang Server', 'DEMO-AU-03');
 
         $lastMonth = $today->copy()->subMonthNoOverflow()->startOfMonth();
         $thisMonth = fn (int $daysAgo): Carbon => $today->copy()->subDays($daysAgo)->max($today->copy()->startOfMonth());
 
-        $this->officeTransaction($user, $bpbd, 'Lainnya', TransactionType::Pemasukan, $lastMonth->copy()->addDays(8), 'Uang muka perjalanan proyek BPBD', 500_000);
+        $this->officeTransaction($user, $commandCenter, 'Lainnya', TransactionType::Pemasukan, $lastMonth->copy()->addDays(2), 'Uang muka survei proyek Command Center Lanud', 1_000_000);
 
-        $grab = $this->officeTransaction($user, $bpbd, 'Transport', TransactionType::Pengeluaran, $lastMonth->copy()->addDays(9), 'Grab ke kantor BPBD', 52_000);
-        $meeting = $this->officeTransaction($user, $bpbd, 'Makan & Minum', TransactionType::Pengeluaran, $lastMonth->copy()->addDays(10), 'Konsumsi rapat koordinasi BPBD', 185_000);
-        $parking = $this->officeTransaction($user, $kominfo, 'Transport', TransactionType::Pengeluaran, $lastMonth->copy()->addDays(11), 'Parkir gedung Diskominfo', 10_000);
+        $surveyRide = $this->officeTransaction($user, $commandCenter, 'Transport', TransactionType::Pengeluaran, $lastMonth->copy()->addDays(3), 'Grab ke lokasi lanud untuk survei', 68_000);
+        $tollAndParking = $this->officeTransaction($user, $commandCenter, 'Transport', TransactionType::Pengeluaran, $lastMonth->copy()->addDays(3), 'Tol dan parkir kunjungan lapangan', 42_500);
+        $meeting = $this->officeTransaction($user, $commandCenter, 'Makan & Minum', TransactionType::Pengeluaran, $lastMonth->copy()->addDays(5), 'Konsumsi rapat koordinasi dengan pihak klien', 240_000, [
+            ['name' => 'Nasi kotak', 'quantity' => 12, 'unit_price' => 17_500, 'subtotal' => 210_000],
+            ['name' => 'Air mineral gelas (1 dus)', 'quantity' => 1, 'unit_price' => 30_000, 'subtotal' => 30_000],
+        ]);
+        $printing = $this->officeTransaction($user, $serverRoom, 'Lainnya', TransactionType::Pengeluaran, $lastMonth->copy()->addDays(7), 'Print dan jilid dokumen BAST', 57_000, [
+            ['name' => 'Print dokumen A4', 'quantity' => 120, 'unit_price' => 300, 'subtotal' => 36_000],
+            ['name' => 'Jilid soft cover', 'quantity' => 3, 'unit_price' => 7_000, 'subtotal' => 21_000],
+        ]);
 
-        // Pengajuan pertama dibatalkan karena parkir Diskominfo lupa dimasukkan, lalu diajukan ulang lengkap
-        // dengan kode baru (kode lama tidak dipakai ulang) dan sudah diganti kantor per proyek.
+        // Pengajuan pertama dibatalkan karena print BAST lupa dimasukkan, lalu diajukan ulang lengkap dengan kode baru
+        // (kode lama tidak dipakai ulang) dan sudah diganti kantor per proyek.
         $manager = app(ReimbursementManager::class);
-        $firstSubmission = $manager->submit($user, [$grab->id, $meeting->id], $lastMonth->copy()->addDays(12)->setTime(9, 0));
-        $manager->cancel($firstSubmission, $lastMonth->copy()->addDays(13)->setTime(8, 30));
+        $firstSubmission = $manager->submit($user, [$surveyRide->id, $tollAndParking->id, $meeting->id], $lastMonth->copy()->addDays(8)->setTime(9, 0));
+        $manager->cancel($firstSubmission, $lastMonth->copy()->addDays(9)->setTime(8, 30));
 
-        $reimbursement = $manager->submit($user, [$grab->id, $meeting->id, $parking->id], $lastMonth->copy()->addDays(13)->setTime(9, 0));
-        $manager->markReimbursed($reimbursement, $lastMonth->copy()->addDays(20)->setTime(10, 0));
+        $reimbursement = $manager->submit($user, [$surveyRide->id, $tollAndParking->id, $meeting->id, $printing->id], $lastMonth->copy()->addDays(9)->setTime(9, 0));
+        $manager->markReimbursed($reimbursement, $lastMonth->copy()->addDays(16)->setTime(10, 0));
 
-        $this->officeTransaction($user, $kominfo, 'Belanja', TransactionType::Pengeluaran, $thisMonth(6), 'ATK presentasi Diskominfo', 86_500);
-        $this->officeTransaction($user, $bpbd, 'Transport', TransactionType::Pengeluaran, $thisMonth(1), 'Grab ke BPBD untuk serah terima', 45_000);
+        // Pekerjaan ruang server sudah selesai, jadi proyeknya diarsipkan (tetap tampil di laporan lama).
+        $serverRoom->update(['is_active' => false]);
+
+        $this->officeTransaction($user, $cctv, 'Belanja', TransactionType::Pengeluaran, $thisMonth(8), 'Kabel LAN, konektor RJ45, dan cable tie', 270_000, [
+            ['name' => 'Kabel LAN Cat6 50 m', 'quantity' => 1, 'unit_price' => 175_000, 'subtotal' => 175_000],
+            ['name' => 'Konektor RJ45 isi 50', 'quantity' => 1, 'unit_price' => 65_000, 'subtotal' => 65_000],
+            ['name' => 'Cable tie 20 cm', 'quantity' => 2, 'unit_price' => 15_000, 'subtotal' => 30_000],
+        ]);
+        $this->officeTransaction($user, $cctv, 'Transport', TransactionType::Pengeluaran, $thisMonth(7), 'Bensin perjalanan dinas ke hanggar', 150_000);
+        $this->officeTransaction($user, $commandCenter, 'Transport', TransactionType::Pengeluaran, $thisMonth(3), 'Taksi ke lanud untuk instalasi tahap 1', 72_000);
+        $this->officeTransaction($user, $commandCenter, 'Transport', TransactionType::Pengeluaran, $thisMonth(2), 'Tol dan parkir kunjungan lapangan', 38_000);
     }
 
-    private function officeTransaction(User $user, Project $project, string $categoryName, TransactionType $type, Carbon $date, string $description, int $amount): Transaction
+    private function demoProject(User $user, string $name, string $code): Project
+    {
+        return Project::query()->create(['user_id' => $user->id, 'name' => $name, 'client' => 'TNI AU (contoh)', 'code' => $code]);
+    }
+
+    /**
+     * @param  list<array{name: string, quantity: int, unit_price: int, subtotal: int}>  $receiptItems  rincian barang tanpa foto struk
+     */
+    private function officeTransaction(User $user, Project $project, string $categoryName, TransactionType $type, Carbon $date, string $description, int $amount, array $receiptItems = []): Transaction
     {
         $categories = $type === TransactionType::Pemasukan ? $this->incomeCategories : $this->expenseCategories;
 
-        return Transaction::query()->create([
+        $transaction = Transaction::query()->create([
             'user_id' => $user->id,
             'category_id' => $categories->get($categoryName)->id,
             'type' => $type,
@@ -299,6 +326,12 @@ class DemoSeeder extends Seeder
             'project_id' => $project->id,
             'is_reimbursable' => $type === TransactionType::Pengeluaran,
         ]);
+
+        if ($receiptItems !== []) {
+            $transaction->items()->createMany($receiptItems);
+        }
+
+        return $transaction;
     }
 
     /**

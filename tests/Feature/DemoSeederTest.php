@@ -86,37 +86,68 @@ class DemoSeederTest extends TestCase
         $this->assertSame(12, Category::query()->whereNull('user_id')->count());
     }
 
-    public function test_creates_reimburse_projects_expenses_and_reimbursed_submission(): void
+    public function test_creates_fictional_reimburse_projects_expenses_and_submissions(): void
     {
         $this->travelTo('2026-11-20 10:00:00');
 
         $this->seed(DemoSeeder::class);
 
         $demo = User::query()->where('email', DemoSeeder::DEMO_EMAIL)->firstOrFail();
-        $this->assertSame('PT Cipta Solusi Digital', $demo->company_name);
-        $this->assertNotNull($demo->position);
-        $this->assertNotNull($demo->supervisor_name);
+        $this->assertSame('PT Contoh Teknologi', $demo->company_name);
+        $this->assertSame('Staf IT (Magang)', $demo->position);
+        $this->assertSame('Bapak Pembimbing', $demo->supervisor_name);
 
-        $this->assertSame(2, Project::query()->where('user_id', $demo->id)->count());
+        $projects = Project::query()->where('user_id', $demo->id)->orderBy('code')->get();
+        $this->assertSame(['DEMO-AU-01', 'DEMO-AU-02', 'DEMO-AU-03'], $projects->pluck('code')->all());
+        $this->assertSame(['Command Center Lanud', 'Integrasi CCTV Hanggar', 'Pemeliharaan Ruang Server'], $projects->pluck('name')->all());
+        $this->assertSame(['TNI AU (contoh)'], $projects->pluck('client')->unique()->values()->all());
+        $this->assertSame([true, true, false], $projects->pluck('is_active')->all());
 
         $reimbursable = Transaction::query()->where('user_id', $demo->id)->where('is_reimbursable', true)->with('reimbursement')->get();
-        $this->assertCount(5, $reimbursable);
-        $this->assertSame(2, $reimbursable->pluck('project_id')->unique()->count());
-        $this->assertSame(3, $reimbursable->filter(fn (Transaction $transaction) => $transaction->reimburseStatus() === ReimburseStatus::SudahDiganti)->count());
-        $this->assertSame(2, $reimbursable->filter(fn (Transaction $transaction) => $transaction->reimburseStatus() === ReimburseStatus::BelumDiajukan)->count());
+        $this->assertCount(8, $reimbursable);
+        $this->assertSame(3, $reimbursable->pluck('project_id')->unique()->count());
+        $this->assertSame(4, $reimbursable->filter(fn (Transaction $transaction) => $transaction->reimburseStatus() === ReimburseStatus::SudahDiganti)->count());
 
-        $this->assertTrue(Transaction::query()->where('user_id', $demo->id)->where('type', TransactionType::Pemasukan)->whereNotNull('project_id')->where('description', 'like', 'Uang muka%')->exists());
+        $unsubmitted = $reimbursable->filter(fn (Transaction $transaction) => $transaction->reimburseStatus() === ReimburseStatus::BelumDiajukan);
+        $this->assertCount(4, $unsubmitted);
+        $this->assertSame(2, $unsubmitted->pluck('project_id')->unique()->count());
+        $this->assertTrue($reimbursable->every(fn (Transaction $transaction) => $transaction->amount >= 10_000 && $transaction->amount < 1_000_000));
+
+        $withItems = $reimbursable->filter(fn (Transaction $transaction) => $transaction->items()->exists());
+        $this->assertGreaterThanOrEqual(2, $withItems->count());
+        $this->assertTrue($withItems->every(fn (Transaction $transaction) => $transaction->receipt_path === null));
+
+        $advance = Transaction::query()->where('user_id', $demo->id)->where('description', 'Uang muka survei proyek Command Center Lanud')->sole();
+        $this->assertSame(TransactionType::Pemasukan, $advance->type);
+        $this->assertSame(1_000_000, $advance->amount);
+        $this->assertSame($projects[0]->id, $advance->project_id);
 
         $reimbursements = Reimbursement::query()->where('user_id', $demo->id)->orderBy('code')->get();
         $this->assertSame(['RB-202610-001', 'RB-202610-002'], $reimbursements->pluck('code')->all());
         $this->assertTrue($reimbursements[0]->isCancelled());
-        $this->assertSame(237_000, $reimbursements[0]->cancelled_snapshot['total']);
+        $this->assertSame(350_500, $reimbursements[0]->cancelled_snapshot['total']);
 
         $reimbursed = $reimbursements[1];
         $this->assertTrue($reimbursed->isReimbursed());
         $incomes = $reimbursed->incomeTransactions()->get();
         $this->assertCount(2, $incomes);
-        $this->assertSame(247_000, (int) $incomes->sum('amount'));
+        $this->assertSame(407_500, (int) $incomes->sum('amount'));
+        $this->assertEqualsCanonicalizing([$projects[0]->id, $projects[2]->id], $incomes->pluck('project_id')->all());
+    }
+
+    public function test_demo_data_does_not_use_real_organisations_or_people(): void
+    {
+        $this->travelTo('2026-11-20 10:00:00');
+
+        $this->seed(DemoSeeder::class);
+
+        $demo = User::query()->where('email', DemoSeeder::DEMO_EMAIL)->firstOrFail();
+        $text = Project::query()->where('user_id', $demo->id)->get()->toJson()
+            .Transaction::query()->where('user_id', $demo->id)->whereNotNull('project_id')->pluck('description')->toJson();
+
+        foreach (['BPBD', 'Diskominfo', 'Pekanbaru', 'Riau', 'PRJ-2026', 'Rina Wulandari', 'Cipta Solusi'] as $forbidden) {
+            $this->assertStringNotContainsString($forbidden, $text);
+        }
     }
 
     public function test_creates_two_recurring_rules_starting_next_month(): void

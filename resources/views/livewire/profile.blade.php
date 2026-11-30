@@ -167,7 +167,7 @@
 
                 <fieldset class="fieldset">
                     <legend class="fieldset-legend">Nama atasan</legend>
-                    <input type="text" wire:model="supervisorName" maxlength="100" class="input w-full" placeholder="Budi Santoso">
+                    <input type="text" wire:model="supervisorName" maxlength="100" class="input w-full" placeholder="Bapak Pembimbing">
                     @error('supervisorName')
                         <p class="fieldset-label text-error">{{ $message }}</p>
                     @enderror
