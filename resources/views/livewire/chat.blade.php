@@ -30,7 +30,7 @@
     </div>
 
     <div class="border-t border-base-300 bg-base-100 px-4 py-3 md:px-6 lg:border-t-0 lg:bg-transparent lg:px-10 lg:pt-2 lg:pb-6" x-data="voiceInput">
-        <div class="mx-auto w-full max-w-3xl lg:rounded-box lg:bg-base-100 lg:p-4 lg:border lg:border-base-300" x-data="{ projectPicker: false }">
+        <div class="mx-auto w-full max-w-3xl lg:rounded-box lg:bg-base-100 lg:p-4 lg:border lg:border-base-300" x-data="chatComposer">
         @if ($activeProject = $this->activeProject)
             <div class="mb-2 flex" data-project-pill>
                 <span class="inline-flex max-w-full items-center gap-1.5 rounded-selector border border-primary/40 bg-primary/10 py-0.5 pr-0.5 pl-2.5 text-xs font-medium text-primary">
@@ -84,7 +84,7 @@
             </div>
         @endif
 
-        <div wire:loading wire:target="photo" class="mb-2 flex items-center gap-2 text-xs text-neutral">
+        <div x-show="photoBusy" style="display: none" class="mb-2 flex items-center gap-2 text-xs text-neutral">
             <i data-lucide="loader-2" class="size-3.5 animate-spin"></i>
             Mengunggah foto...
         </div>
@@ -129,10 +129,11 @@
         @endunless
 
         <form wire:submit="sendMessage" class="flex items-center gap-2">
-            <input type="file" wire:model="photo" accept="image/*" x-ref="photoInput" class="hidden">
+            <input type="file" x-on:change="pickPhoto($event)" accept="image/*" x-ref="photoInput" class="hidden">
             <button
                 type="button"
                 x-on:click="$refs.photoInput.click()"
+                x-bind:disabled="photoBusy"
                 class="btn btn-square shrink-0 border-base-300 bg-base-200"
                 title="Lampirkan foto struk"
                 aria-label="Lampirkan foto struk"
@@ -172,6 +173,7 @@
                 type="submit"
                 class="btn btn-square btn-primary shrink-0"
                 aria-label="Kirim pesan"
+                x-bind:disabled="photoBusy"
                 wire:loading.attr="disabled"
                 wire:target="sendMessage,sendSuggestion,photo"
             >

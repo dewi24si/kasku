@@ -569,7 +569,106 @@ function onboardingChecklist({ hasTransaction, hasBudget }) {
     };
 }
 
+const PHOTO_MAX_DIMENSION = 1600;
+const PHOTO_JPEG_QUALITY = 0.8;
+
+async function decodePhoto(file) {
+    if ('createImageBitmap' in window) {
+        try {
+            return await createImageBitmap(file, { imageOrientation: 'from-image' });
+        } catch {
+            // Lanjut ke <img>: Safari bisa membaca HEIC lewat <img> walau createImageBitmap gagal.
+        }
+    }
+
+    const url = URL.createObjectURL(file);
+
+    try {
+        const image = new Image();
+        image.src = url;
+        await image.decode();
+
+        return image;
+    } finally {
+        URL.revokeObjectURL(url);
+    }
+}
+
+/**
+ * Kecilkan foto sebelum diunggah: JPEG, sisi terpanjang maksimal 1600 px, kualitas 0.8.
+ * Ini juga mengubah HEIC (iPhone) menjadi JPEG di browser yang bisa membacanya.
+ * Kalau browser gagal memproses, file asli yang dikirim.
+ */
+async function compressPhoto(file) {
+    try {
+        const source = await decodePhoto(file);
+        const width = source.naturalWidth || source.width;
+        const height = source.naturalHeight || source.height;
+
+        if (!width || !height) {
+            return file;
+        }
+
+        const scale = Math.min(1, PHOTO_MAX_DIMENSION / Math.max(width, height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(width * scale);
+        canvas.height = Math.round(height * scale);
+
+        const context = canvas.getContext('2d');
+        context.fillStyle = '#ffffff';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(source, 0, 0, canvas.width, canvas.height);
+        source.close?.();
+
+        const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', PHOTO_JPEG_QUALITY));
+
+        if (!blob || blob.type !== 'image/jpeg') {
+            return file;
+        }
+
+        // JPEG kecil yang tidak perlu diubah ukurannya: pakai yang lebih hemat.
+        if (scale === 1 && file.type === 'image/jpeg' && blob.size >= file.size) {
+            return file;
+        }
+
+        const baseName = file.name.replace(/\.[^.]+$/, '') || 'foto';
+
+        return new File([blob], `${baseName}.jpg`, { type: 'image/jpeg', lastModified: Date.now() });
+    } catch {
+        return file;
+    }
+}
+
+function chatComposer() {
+    return {
+        projectPicker: false,
+        photoBusy: false,
+
+        async pickPhoto(event) {
+            const input = event.target;
+            const file = input.files?.[0];
+
+            if (!file) {
+                return;
+            }
+
+            this.photoBusy = true;
+
+            try {
+                const prepared = await compressPhoto(file);
+
+                // Kegagalan upload ditangani server (Chat::_uploadErrored) dan tampil di @error('photo').
+                await new Promise((resolve) => this.$wire.$upload('photo', prepared, resolve, resolve));
+            } finally {
+                this.photoBusy = false;
+                input.value = '';
+            }
+        },
+    };
+}
+
 document.addEventListener('alpine:init', () => {
+    window.Alpine.data('chatComposer', chatComposer);
     window.Alpine.data('voiceInput', voiceInput);
     window.Alpine.data('installGuide', installGuide);
     window.Alpine.data('onboardingChecklist', onboardingChecklist);

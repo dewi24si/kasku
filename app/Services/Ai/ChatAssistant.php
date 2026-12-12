@@ -5,6 +5,7 @@ namespace App\Services\Ai;
 use App\AiFunctionStatus;
 use App\ChatRole;
 use App\Exceptions\ClaudeRequestException;
+use App\Exceptions\ReceiptImageException;
 use App\Models\AiFunctionLog;
 use App\Models\ChatMessage;
 use App\Models\Project;
@@ -20,6 +21,7 @@ class ChatAssistant
 {
     public function __construct(
         private ClaudeClient $claudeClient,
+        private ReceiptImagePreparer $receiptImagePreparer,
         private PromptBuilder $promptBuilder,
         private FunctionRegistry $functionRegistry,
     ) {}
@@ -27,9 +29,14 @@ class ChatAssistant
     /**
      * $activeProject is the chat "mode proyek": it is stored on the user's message so tambah_transaksi
      * can put new transactions from this message (including a receipt photo) into that project.
+     *
+     * The photo is checked before anything is saved, so a rejected photo does not use chat quota.
+     *
+     * @throws ReceiptImageException
      */
     public function handle(User $user, string $text, ?UploadedFile $photo = null, ?Project $activeProject = null): void
     {
+        $image = $photo ? $this->receiptImagePreparer->prepare($photo) : null;
         $attachment = null;
 
         if ($photo) {
@@ -54,14 +61,14 @@ class ChatAssistant
         $systemInstruction = $this->promptBuilder->build($user, $activeProject);
         $messages = $this->buildMessages($user);
 
-        if ($photo) {
+        if ($image) {
             $messages[array_key_last($messages)]['content'] = [
                 [
                     'type' => 'image',
                     'source' => [
                         'type' => 'base64',
-                        'media_type' => $photo->getMimeType(),
-                        'data' => base64_encode(file_get_contents($photo->getRealPath())),
+                        'media_type' => $image['media_type'],
+                        'data' => $image['data'],
                     ],
                 ],
                 ['type' => 'text', 'text' => $userMessage->content],
@@ -177,16 +184,13 @@ class ChatAssistant
     }
 
     /**
-     * @param  array<string, mixed>|null  $attachment
-     */
-    /**
      * Pesan yang ramah pengguna sesuai penyebab kegagalan Claude API. Detail teknis tidak ditampilkan.
      */
     private function claudeFailureMessage(ClaudeRequestException $exception): string
     {
         return match (true) {
             $exception->isCreditBalanceExhausted() => 'Fitur AI sedang tidak tersedia. Kamu tetap bisa mencatat transaksi manual lewat tombol +.',
-            $exception->isOverloaded() => 'Layanan AI sedang sibuk. Coba lagi dalam beberapa saat ya.',
+            $exception->isOverloaded() => 'Layanan AI sedang sibuk, coba lagi sebentar.',
             $exception->isConnectionFailure => 'Koneksi ke layanan AI terputus. Coba kirim ulang pesanmu.',
             default => 'Maaf, saya tidak bisa menghubungi layanan AI saat ini. Silakan coba lagi sebentar.',
         };
@@ -207,6 +211,9 @@ class ChatAssistant
         ]);
     }
 
+    /**
+     * @param  array<string, mixed>|null  $attachment
+     */
     private function reply(User $user, string $content, ?array $attachment = null): ChatMessage
     {
         return $user->chatMessages()->create([

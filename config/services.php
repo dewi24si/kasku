@@ -40,6 +40,7 @@ return [
         'model' => env('ANTHROPIC_MODEL', 'claude-opus-4-8'),
         'base_url' => env('ANTHROPIC_BASE_URL', 'https://api.anthropic.com/v1'),
         'daily_message_limit' => (int) env('AI_DAILY_MESSAGE_LIMIT', 50),
+        'retry_delay_ms' => (int) env('ANTHROPIC_RETRY_DELAY_MS', 1000),
     ],
 
 ];

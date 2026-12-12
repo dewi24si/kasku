@@ -4,6 +4,7 @@ namespace App\Livewire;
 
 use App\AiFunctionStatus;
 use App\ChatRole;
+use App\Exceptions\ReceiptImageException;
 use App\Models\AiFunctionLog;
 use App\Models\ChatMessage;
 use App\Models\Project;
@@ -13,6 +14,7 @@ use App\Services\Ai\FunctionRegistry;
 use App\TransactionType;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
@@ -57,7 +59,18 @@ class Chat extends Component
     #[Validate('nullable|string|max:2000')]
     public string $message = '';
 
-    #[Validate('nullable|image|max:5120')]
+    /**
+     * Batas file asli (KB). Browser biasanya sudah mengecilkan foto jauh di bawah ini;
+     * batas yang sama dipasang di config/livewire.php untuk upload sementara.
+     */
+    public const PHOTO_MAX_KILOBYTES = 10240;
+
+    #[Validate('nullable|file|mimes:jpg,jpeg,png,webp|max:'.self::PHOTO_MAX_KILOBYTES, message: [
+        'photo.file' => ReceiptImageException::TOO_LARGE_MESSAGE,
+        'photo.uploaded' => ReceiptImageException::TOO_LARGE_MESSAGE,
+        'photo.max' => ReceiptImageException::TOO_LARGE_MESSAGE,
+        'photo.mimes' => ReceiptImageException::UNSUPPORTED_FORMAT_MESSAGE,
+    ], translate: false)]
     public ?UploadedFile $photo = null;
 
     /**
@@ -261,6 +274,27 @@ class Chat extends Component
         return (int) config('services.anthropic.daily_message_limit');
     }
 
+    /**
+     * Dipanggil Livewire saat upload sementara gagal (melebihi batas, koneksi putus, dsb.).
+     * Ganti pesan bawaan Livewire dengan pesan yang dimengerti pengguna.
+     *
+     * @param  string  $name
+     * @param  string|null  $errorsInJson
+     * @param  bool  $isMultiple
+     */
+    public function _uploadErrored($name, $errorsInJson, $isMultiple): void
+    {
+        $this->dispatch('upload:errored', name: $name)->self();
+
+        Log::warning('Upload foto chat gagal.', [
+            'user_id' => auth()->id(),
+            'field' => $name,
+            'validation_failed' => $errorsInJson !== null,
+        ]);
+
+        throw ValidationException::withMessages([$name => ReceiptImageException::TOO_LARGE_MESSAGE]);
+    }
+
     public function removePhoto(): void
     {
         $this->photo = null;
@@ -325,6 +359,18 @@ class Chat extends Component
 
         try {
             app(ChatAssistant::class)->handle(auth()->user(), $text, $photo, $project);
+        } catch (ReceiptImageException $exception) {
+            Log::warning('Foto struk ditolak sebelum dikirim ke Claude.', [
+                'user_id' => auth()->id(),
+                'reason' => $exception->reason,
+                'mime_type' => $exception->mimeType,
+                'bytes' => $exception->bytes,
+            ]);
+
+            $this->message = $text;
+            $this->addError('photo', $exception->userMessage());
+
+            return;
         } catch (Throwable $exception) {
             report($exception);
             $this->dispatch('toast', message: 'Terjadi kesalahan saat menghubungi AI. Silakan coba lagi.', type: 'error');

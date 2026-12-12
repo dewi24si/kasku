@@ -7,7 +7,9 @@ use App\Livewire\Chat;
 use App\Models\User;
 use App\Services\Claude\ClaudeClient;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Sleep;
 use Livewire\Livewire;
 use Tests\Support\FakesClaude;
 use Tests\TestCase;
@@ -49,7 +51,7 @@ class ChatClaudeErrorTest extends TestCase
 
         $this->sendChatMessage($user);
 
-        $this->assertAssistantReplied($user, 'Layanan AI sedang sibuk. Coba lagi dalam beberapa saat ya.');
+        $this->assertAssistantReplied($user, 'Layanan AI sedang sibuk, coba lagi sebentar.');
     }
 
     public function test_rate_limited_request_tells_user_ai_is_busy(): void
@@ -59,7 +61,60 @@ class ChatClaudeErrorTest extends TestCase
 
         $this->sendChatMessage($user);
 
-        $this->assertAssistantReplied($user, 'Layanan AI sedang sibuk. Coba lagi dalam beberapa saat ya.');
+        $this->assertAssistantReplied($user, 'Layanan AI sedang sibuk, coba lagi sebentar.');
+    }
+
+    public function test_overloaded_request_is_retried_once_and_succeeds(): void
+    {
+        Sleep::fake();
+        $user = User::factory()->create();
+
+        Http::fakeSequence('api.anthropic.com/*')
+            ->push(['type' => 'error', 'error' => ['type' => 'overloaded_error', 'message' => 'Overloaded']], 529)
+            ->push(['role' => 'assistant', 'content' => [['type' => 'text', 'text' => 'Siap, sudah dicatat.']], 'stop_reason' => 'end_turn'], 200);
+
+        $this->sendChatMessage($user);
+
+        Http::assertSentCount(2);
+        Sleep::assertSleptTimes(1);
+        $this->assertAssistantReplied($user, 'Siap, sudah dicatat.');
+        $this->assertDatabaseMissing('chat_messages', ['role' => 'assistant', 'content' => 'Layanan AI sedang sibuk, coba lagi sebentar.']);
+    }
+
+    public function test_overloaded_request_is_retried_only_once_before_telling_user_ai_is_busy(): void
+    {
+        Sleep::fake();
+        $user = User::factory()->create();
+        $this->fakeClaudeError(529, 'overloaded_error', 'Overloaded');
+
+        $this->sendChatMessage($user);
+
+        Http::assertSentCount(2);
+        Sleep::assertSleptTimes(1);
+        $this->assertAssistantReplied($user, 'Layanan AI sedang sibuk, coba lagi sebentar.');
+    }
+
+    public function test_rate_limited_request_is_retried_once(): void
+    {
+        Sleep::fake();
+        $user = User::factory()->create();
+        $this->fakeClaudeError(429, 'rate_limit_error', 'Rate limited');
+
+        $this->sendChatMessage($user);
+
+        Http::assertSentCount(2);
+    }
+
+    public function test_other_errors_are_not_retried(): void
+    {
+        Sleep::fake();
+        $user = User::factory()->create();
+        $this->fakeClaudeError(500, 'api_error', 'Internal server error');
+
+        $this->sendChatMessage($user);
+
+        Http::assertSentCount(1);
+        Sleep::assertNeverSlept();
     }
 
     public function test_connection_failure_asks_user_to_resend(): void
