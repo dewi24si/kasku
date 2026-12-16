@@ -312,6 +312,11 @@ class ChatSendMessageTest extends TestCase
         $this->assertDatabaseHas('budgets', [
             'user_id' => $user->id, 'category_id' => $category->id, 'period' => '2026-11', 'amount' => 700000,
         ]);
+
+        $replies = ChatMessage::where('user_id', $user->id)->where('role', '!=', 'user')->orderBy('id')->get();
+        $this->assertStringNotContainsString('budget lama diperbarui', $replies->first()->content);
+        $this->assertStringContainsString('budget lama diperbarui dari Rp500.000 menjadi Rp700.000', $replies->last()->content);
+        $this->assertSame('update', $replies->last()->attachment['action']);
     }
 
     public function test_cek_budget_reports_warning_status(): void

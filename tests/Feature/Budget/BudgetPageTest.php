@@ -53,23 +53,118 @@ class BudgetPageTest extends TestCase
         ]);
     }
 
-    public function test_saving_an_already_budgeted_category_updates_instead_of_duplicating(): void
+    public function test_adding_a_budget_for_an_already_budgeted_category_is_rejected(): void
     {
         $user = User::factory()->create();
         $category = Category::factory()->create(['user_id' => $user->id, 'type' => TransactionType::Pengeluaran]);
         BudgetModel::factory()->create([
-            'user_id' => $user->id, 'category_id' => $category->id, 'period' => now()->format('Y-m'), 'amount' => 500000,
+            'user_id' => $user->id, 'category_id' => $category->id, 'period' => now()->format('Y-m'), 'amount' => 100000,
         ]);
 
         Livewire::actingAs($user)->test(Budget::class)
             ->call('openCreateForm')
             ->set('categoryId', $category->id)
-            ->set('amount', 700000)
-            ->set('alertThreshold', 90)
-            ->call('save');
+            ->set('amount', 200000)
+            ->call('save')
+            ->assertHasErrors(['categoryId' => 'unique'])
+            ->assertSee('Kategori ini sudah punya budget bulan ini. Ubah budget yang ada saja.')
+            ->assertSet('showForm', true);
 
         $this->assertDatabaseCount('budgets', 1);
-        $this->assertDatabaseHas('budgets', ['user_id' => $user->id, 'category_id' => $category->id, 'amount' => 700000]);
+        $this->assertDatabaseHas('budgets', ['user_id' => $user->id, 'category_id' => $category->id, 'amount' => 100000]);
+    }
+
+    public function test_same_category_can_get_a_budget_in_another_month(): void
+    {
+        $user = User::factory()->create();
+        $category = Category::factory()->create(['user_id' => $user->id, 'type' => TransactionType::Pengeluaran]);
+        BudgetModel::factory()->create([
+            'user_id' => $user->id, 'category_id' => $category->id, 'period' => now()->format('Y-m'), 'amount' => 100000,
+        ]);
+
+        Livewire::actingAs($user)->test(Budget::class)
+            ->call('nextPeriod')
+            ->call('openCreateForm')
+            ->set('categoryId', $category->id)
+            ->set('amount', 200000)
+            ->call('save')
+            ->assertHasNoErrors();
+
+        $this->assertDatabaseCount('budgets', 2);
+        $this->assertDatabaseHas('budgets', [
+            'category_id' => $category->id, 'period' => now()->startOfMonth()->addMonth()->format('Y-m'), 'amount' => 200000,
+        ]);
+    }
+
+    public function test_another_users_budget_for_the_same_category_does_not_block_creation(): void
+    {
+        $user = User::factory()->create();
+        $otherUser = User::factory()->create();
+        $category = Category::factory()->create(['user_id' => null, 'type' => TransactionType::Pengeluaran]);
+        BudgetModel::factory()->create([
+            'user_id' => $otherUser->id, 'category_id' => $category->id, 'period' => now()->format('Y-m'),
+        ]);
+
+        Livewire::actingAs($user)->test(Budget::class)
+            ->call('openCreateForm')
+            ->set('categoryId', $category->id)
+            ->set('amount', 200000)
+            ->call('save')
+            ->assertHasNoErrors();
+
+        $this->assertDatabaseHas('budgets', ['user_id' => $user->id, 'category_id' => $category->id, 'amount' => 200000]);
+    }
+
+    public function test_edit_button_updates_the_existing_budget_limit(): void
+    {
+        $user = User::factory()->create();
+        $category = Category::factory()->create(['user_id' => $user->id, 'type' => TransactionType::Pengeluaran]);
+        $budget = BudgetModel::factory()->create([
+            'user_id' => $user->id, 'category_id' => $category->id, 'period' => now()->format('Y-m'),
+            'amount' => 100000, 'alert_threshold' => 80,
+        ]);
+
+        Livewire::actingAs($user)->test(Budget::class)
+            ->call('openEditForm', $budget->id)
+            ->set('amount', 200000)
+            ->set('alertThreshold', 90)
+            ->call('save')
+            ->assertHasNoErrors()
+            ->assertSet('showForm', false);
+
+        $this->assertDatabaseCount('budgets', 1);
+        $this->assertDatabaseHas('budgets', ['id' => $budget->id, 'amount' => 200000, 'alert_threshold' => 90]);
+    }
+
+    public function test_editing_cannot_move_a_budget_onto_a_category_that_already_has_one(): void
+    {
+        $user = User::factory()->create();
+        $transport = Category::factory()->create(['user_id' => $user->id, 'type' => TransactionType::Pengeluaran]);
+        $food = Category::factory()->create(['user_id' => $user->id, 'type' => TransactionType::Pengeluaran]);
+        $period = now()->format('Y-m');
+        BudgetModel::factory()->create(['user_id' => $user->id, 'category_id' => $transport->id, 'period' => $period, 'amount' => 100000]);
+        $foodBudget = BudgetModel::factory()->create(['user_id' => $user->id, 'category_id' => $food->id, 'period' => $period, 'amount' => 300000]);
+
+        Livewire::actingAs($user)->test(Budget::class)
+            ->call('openEditForm', $foodBudget->id)
+            ->set('categoryId', $transport->id)
+            ->call('save')
+            ->assertHasErrors(['categoryId' => 'unique']);
+
+        $this->assertDatabaseHas('budgets', ['category_id' => $transport->id, 'amount' => 100000]);
+        $this->assertDatabaseHas('budgets', ['id' => $foodBudget->id, 'category_id' => $food->id, 'amount' => 300000]);
+    }
+
+    public function test_empty_budget_form_shows_indonesian_messages(): void
+    {
+        $user = User::factory()->create();
+
+        Livewire::actingAs($user)->test(Budget::class)
+            ->call('openCreateForm')
+            ->call('save')
+            ->assertHasErrors(['categoryId' => 'required', 'amount' => 'required'])
+            ->assertSee('Kategori wajib diisi.')
+            ->assertSee('Jumlah wajib diisi.');
     }
 
     public function test_rejects_category_belonging_to_another_user(): void

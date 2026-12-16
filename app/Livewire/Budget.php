@@ -65,9 +65,23 @@ class Budget extends Component
                 Rule::exists('categories', 'id')
                     ->where(fn ($query) => $query->where(fn ($query) => $query->whereNull('user_id')->orWhere('user_id', auth()->id()))
                         ->where('type', TransactionType::Pengeluaran->value)),
+                Rule::unique('budgets', 'category_id')
+                    ->where('user_id', auth()->id())
+                    ->where('period', $this->period)
+                    ->ignore($this->editingBudgetId),
             ],
             'amount' => ['required', 'integer', 'min:1'],
             'alertThreshold' => ['required', 'integer', 'min:1', 'max:100'],
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function messages(): array
+    {
+        return [
+            'categoryId.unique' => 'Kategori ini sudah punya budget bulan ini. Ubah budget yang ada saja.',
         ];
     }
 
@@ -152,6 +166,8 @@ class Budget extends Component
 
     public function save(): void
     {
+        $existing = null;
+
         if ($this->editingBudgetId) {
             $existing = BudgetModel::query()->where('user_id', auth()->id())->findOrFail($this->editingBudgetId);
             $this->authorize('update', $existing);
@@ -161,10 +177,18 @@ class Budget extends Component
 
         $this->validate();
 
-        BudgetModel::query()->updateOrCreate(
-            ['user_id' => auth()->id(), 'category_id' => $this->categoryId, 'period' => $this->period],
-            ['amount' => $this->amount, 'alert_threshold' => $this->alertThreshold],
-        );
+        $attributes = [
+            'category_id' => $this->categoryId,
+            'amount' => $this->amount,
+            'alert_threshold' => $this->alertThreshold,
+        ];
+
+        if ($existing) {
+            // Ubah lewat tombol pensil: perbarui baris itu saja, periodenya tetap.
+            $existing->update($attributes);
+        } else {
+            BudgetModel::query()->create([...$attributes, 'user_id' => auth()->id(), 'period' => $this->period]);
+        }
 
         unset($this->budgets);
         $this->showForm = false;

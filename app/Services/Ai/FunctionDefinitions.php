@@ -155,7 +155,7 @@ class FunctionDefinitions
             ],
             [
                 'name' => 'atur_budget',
-                'description' => 'Menetapkan atau memperbarui batas anggaran (budget) bulanan untuk satu kategori pengeluaran. Dieksekusi langsung tanpa konfirmasi.',
+                'description' => 'Menetapkan atau memperbarui batas anggaran (budget) bulanan untuk satu kategori pengeluaran. Kalau kategori itu sudah punya budget di periode yang sama, budget lama diperbarui (bukan ditambah). Dieksekusi langsung tanpa konfirmasi.',
                 'input_schema' => [
                     'type' => 'object',
                     'properties' => [

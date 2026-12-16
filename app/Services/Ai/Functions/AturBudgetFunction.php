@@ -36,6 +36,12 @@ class AturBudgetFunction implements AiFunction
     {
         Gate::forUser($user)->authorize('create', Budget::class);
 
+        $previousAmount = Budget::query()
+            ->where('user_id', $user->id)
+            ->where('category_id', $args['category_id'])
+            ->where('period', $args['period'])
+            ->value('amount');
+
         $budget = Budget::query()->updateOrCreate(
             [
                 'user_id' => $user->id,
@@ -51,13 +57,17 @@ class AturBudgetFunction implements AiFunction
         $budget->load('category');
         $periodLabel = Carbon::createFromFormat('Y-m-d', "{$args['period']}-01")->translatedFormat('F Y');
 
-        $message = "Budget {$budget->category->name} untuk {$periodLabel} diset ".$this->formatRupiah($budget->amount)." (peringatan di {$budget->alert_threshold}%).";
+        $message = $previousAmount === null
+            ? "Budget {$budget->category->name} untuk {$periodLabel} diset ".$this->formatRupiah($budget->amount)." (peringatan di {$budget->alert_threshold}%)."
+            : "Budget {$budget->category->name} untuk {$periodLabel} sudah ada, jadi budget lama diperbarui dari "
+                .$this->formatRupiah((int) $previousAmount).' menjadi '.$this->formatRupiah($budget->amount)
+                ." (peringatan di {$budget->alert_threshold}%).";
 
         return AiFunctionResult::success(
             message: $message,
             attachment: [
                 'type' => 'budget',
-                'action' => 'set',
+                'action' => $previousAmount === null ? 'set' : 'update',
                 'budgets' => [[
                     'category' => $budget->category->name,
                     'period' => $budget->period,
@@ -68,7 +78,7 @@ class AturBudgetFunction implements AiFunction
                     'status' => 'set',
                 ]],
             ],
-            logPayload: ['budget_id' => $budget->id],
+            logPayload: ['budget_id' => $budget->id, 'previous_amount' => $previousAmount],
         );
     }
 }
