@@ -69,18 +69,18 @@
                         Ringkasan per anggota
                     </p>
 
-                    <div class="grid grid-cols-3 gap-2 text-center">
-                        <div class="rounded-field border border-base-300 p-2">
-                            <p class="label-struk">Kredit</p>
-                            <p class="rupiah text-sm font-semibold text-success">{{ $formatRupiah($totals['credit']) }}</p>
+                    <div class="grid grid-cols-1 gap-1.5 sm:grid-cols-3 sm:gap-2 sm:text-center" data-team-totals>
+                        <div class="flex min-w-0 items-baseline justify-between gap-2 rounded-field border border-base-300 px-3 py-2 sm:block sm:p-2">
+                            <p class="label-struk grow-0">Kredit</p>
+                            <p class="rupiah grow-0 text-sm font-semibold sm:whitespace-normal sm:[overflow-wrap:anywhere] text-success">{{ $formatRupiah($totals['credit']) }}</p>
                         </div>
-                        <div class="rounded-field border border-base-300 p-2">
-                            <p class="label-struk">Debet</p>
-                            <p class="rupiah text-sm font-semibold text-error">{{ $formatRupiah($totals['debit']) }}</p>
+                        <div class="flex min-w-0 items-baseline justify-between gap-2 rounded-field border border-base-300 px-3 py-2 sm:block sm:p-2">
+                            <p class="label-struk grow-0">Debet</p>
+                            <p class="rupiah grow-0 text-sm font-semibold sm:whitespace-normal sm:[overflow-wrap:anywhere] text-error">{{ $formatRupiah($totals['debit']) }}</p>
                         </div>
-                        <div class="rounded-field border border-base-300 p-2">
-                            <p class="label-struk">Sisa tim</p>
-                            <p @class(['rupiah text-sm font-semibold', 'text-error' => $totals['balance'] < 0, 'text-success' => $totals['balance'] > 0])>{{ $formatRupiah($totals['balance']) }}</p>
+                        <div class="flex min-w-0 items-baseline justify-between gap-2 rounded-field border border-base-300 px-3 py-2 sm:block sm:p-2">
+                            <p class="label-struk grow-0">Sisa tim</p>
+                            <p @class(['rupiah grow-0 text-sm font-semibold sm:whitespace-normal sm:[overflow-wrap:anywhere]', 'text-error' => $totals['balance'] < 0, 'text-success' => $totals['balance'] > 0])>{{ $formatRupiah($totals['balance']) }}</p>
                         </div>
                     </div>
 
@@ -104,8 +104,12 @@
                                             'text-success' => $summary['balance'] > 0,
                                         ])>Sisa {{ $formatRupiah($summary['balance']) }}</p>
                                     </div>
-                                    <p class="rupiah text-right text-xs text-neutral">
-                                        Kredit {{ $formatRupiah($summary['credit']) }} &middot; Debet {{ $formatRupiah($summary['debit']) }} &middot; {{ $summary['count'] }} transaksi
+                                    <p class="mt-0.5 flex flex-wrap justify-end gap-x-1.5 text-right text-xs text-neutral" data-member-breakdown>
+                                        <span class="rupiah">Kredit {{ $formatRupiah($summary['credit']) }}</span>
+                                        <span aria-hidden="true">&middot;</span>
+                                        <span class="rupiah">Debet {{ $formatRupiah($summary['debit']) }}</span>
+                                        <span aria-hidden="true">&middot;</span>
+                                        <span>{{ $summary['count'] }} transaksi</span>
                                     </p>
                                 </div>
                             @endforeach

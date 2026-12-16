@@ -149,6 +149,9 @@ function refreshPage() {
 
 refreshPage();
 document.addEventListener('DOMContentLoaded', refreshPage);
+// wire:navigate mengganti isi <body> tanpa memuat ulang script dan tanpa "commit" Livewire,
+// jadi <i data-lucide> di halaman baru harus diubah jadi SVG di sini.
+document.addEventListener('livewire:navigated', refreshPage);
 document.addEventListener('livewire:init', () => {
     Livewire.on('chat-message-added', refreshPage);
     Livewire.on('charts-updated', refreshPage);

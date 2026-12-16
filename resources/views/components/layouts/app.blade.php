@@ -103,13 +103,17 @@
 
             <nav class="dock z-30 border-t border-base-300 bg-base-100 lg:hidden" aria-label="Navigasi utama">
                 @foreach (collect($navigationItems)->reject(fn (array $item): bool => in_array($item['route'], ['riwayat', 'reimburse', 'admin.proyek'], true)) as $dockItem)
+                    @php
+                        // Di HP, Halaman Admin dibuka dari Profil (tidak ada di dock), jadi Profil yang ditandai aktif.
+                        $isCurrentDock = request()->routeIs($dockItem['route'] === 'profil' ? ['profil', 'admin.*'] : $dockItem['route']);
+                    @endphp
                     <a
                         href="{{ route($dockItem['route']) }}"
                         @class([
-                            'font-semibold text-primary' => request()->routeIs($dockItem['route']),
-                            'text-neutral' => ! request()->routeIs($dockItem['route']),
+                            'font-semibold text-primary' => $isCurrentDock,
+                            'text-neutral' => ! $isCurrentDock,
                         ])
-                        @if (request()->routeIs($dockItem['route'])) aria-current="page" @endif
+                        @if ($isCurrentDock) aria-current="page" @endif
                     >
                         <i data-lucide="{{ $dockItem['icon'] }}" class="size-5"></i>
                         <span class="dock-label">{{ $dockItem['label'] }}</span>

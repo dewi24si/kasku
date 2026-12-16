@@ -86,7 +86,7 @@
                                         <span class="label-struk shrink-0 rounded-selector border border-base-300 px-1.5 text-[0.625rem]">Arsip</span>
                                     @endunless
                                 </div>
-                                <p class="truncate text-xs text-neutral">{{ $project->clientAndCode() ?? 'Tanpa client/kode' }} &middot; {{ $project->members_count }} anggota</p>
+                                <p class="text-xs text-neutral [overflow-wrap:anywhere]">{{ $project->clientAndCode() ?? 'Tanpa client/kode' }} &middot; <span class="whitespace-nowrap">{{ $project->members_count }} anggota</span></p>
                             </a>
                             <button type="button" wire:click="openProjectForm({{ $project->id }})" class="btn btn-ghost btn-xs btn-square text-neutral" aria-label="Ubah proyek {{ $project->name }}">
                                 <i data-lucide="pencil" class="size-3.5"></i>
